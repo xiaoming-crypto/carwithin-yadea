@@ -43,6 +43,12 @@ struct ReceiverConfiguration {
     var eryaVideoPort: UInt16 = 11111
     var eryaControlPort: UInt16 = 11113
     var motorcycleBluetoothID: UUID?
+    var yadeaScalePercent: Double = 100
+    var yadeaVerticalPercent: Double = 0
+    var yadeaKeyMap: [String: String] = [:]
+    var yadeaFPSPreset: YadeaFPSPreset = .auto
+    var yadeaQualityPreset: YadeaQualityPreset = .balanced
+    var yadeaAutoReconnect = true
     var ninebotAddress: String?
     var ninebotMode: NinebotOutput.Mode = .fiveInch
     var tailingAddress: String?

@@ -3,6 +3,8 @@
 mfi/
 offline-mfi/
 IdentityImport/
+App/BundledIdentity/
+mfi_secrets_temp/
 .env
 .env.*
 !.env.example

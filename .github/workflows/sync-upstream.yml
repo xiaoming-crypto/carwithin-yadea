@@ -1,0 +1,55 @@
+name: Sync Upstream CarWithin
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 2 * * 1"
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check and merge upstream xmz28/CarWithin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git remote add upstream https://github.com/xmz28/CarWithin.git || git remote set-url upstream https://github.com/xmz28/CarWithin.git
+          git fetch upstream main
+
+          AHEAD=$(git rev-list --count HEAD..upstream/main)
+          echo "Upstream ahead by $AHEAD commit(s)."
+          if [ "$AHEAD" -eq 0 ]; then
+            echo "Already up to date with xmz28/CarWithin."
+            exit 0
+          fi
+
+          BRANCH="sync/upstream-$(date -u +%Y%m%d)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+
+          if git merge --no-edit upstream/main; then
+            git push -f origin "$BRANCH"
+            if ! gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number' | grep -q .; then
+              gh pr create \
+                --base main \
+                --head "$BRANCH" \
+                --title "chore: sync upstream xmz28/CarWithin ($(date -u +%Y-%m-%d))" \
+                --body "自动同步上游 \`xmz28/CarWithin\` 最新提交（共 ${AHEAD} 个提交）。合并后将自动触发 iOS IPA 构建。"
+            fi
+          else
+            echo "::error::Merge conflicts detected when syncing upstream/main:"
+            git diff --name-only --diff-filter=U
+            git merge --abort || true
+            exit 1
+          fi

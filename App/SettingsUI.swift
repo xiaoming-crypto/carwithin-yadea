@@ -176,6 +176,18 @@ struct SettingsRow {
         row.heightAnchor.constraint(greaterThanOrEqualToConstant: 28).isActive = true
         return .view(row)
     }
+    /// "Title ......... 100%" over a slider, as a full-width row.
+    static func slider(_ title: String, _ slider: UISlider, value: UILabel) -> Self {
+        let caption = UILabel(); caption.text = title
+        caption.setContentHuggingPriority(.required, for: .horizontal)
+        value.font = .preferredFont(forTextStyle: .footnote)
+        value.textColor = .secondaryLabel
+        value.textAlignment = .right
+        value.setContentHuggingPriority(.required, for: .horizontal)
+        let top = UIStackView(arrangedSubviews: [caption, value]); top.spacing = 12
+        let column = UIStackView(arrangedSubviews: [top, slider]); column.axis = .vertical; column.spacing = 4
+        return .view(column)
+    }
     /// Secondary text shown as its own row (live status lines).
     static func note(_ label: UILabel) -> Self {
         label.font = .preferredFont(forTextStyle: .footnote); label.textColor = .secondaryLabel; label.numberOfLines = 0

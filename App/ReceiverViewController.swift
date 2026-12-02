@@ -199,6 +199,23 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let motorcycleAddressField = UITextField()
     private let eryaVideoPortField = UITextField()
     private let eryaControlPortField = UITextField()
+    private let yadeaFPSControl = ChoiceMenu(items: YadeaFPSPreset.allCases.map(\.title))
+    private let yadeaQualityControl = ChoiceMenu(items: YadeaQualityPreset.allCases.map(\.title))
+    private let yadeaAutoReconnectSwitch = UISwitch()
+    private let yadeaScaleSlider = UISlider()
+    private let yadeaScaleValue = UILabel()
+    private let yadeaVerticalSlider = UISlider()
+    private let yadeaVerticalValue = UILabel()
+    private let yadeaKeyFields: [UITextField] = YadeaKeyAction.allCases.map { _ in UITextField() }
+    private let yadeaKeyHint = UILabel()
+    private var selectedYadeaFPSPreset: YadeaFPSPreset {
+        let index = max(0, min(YadeaFPSPreset.allCases.count - 1, yadeaFPSControl.selectedSegmentIndex))
+        return YadeaFPSPreset.allCases[index]
+    }
+    private var selectedYadeaQualityPreset: YadeaQualityPreset {
+        let index = max(0, min(YadeaQualityPreset.allCases.count - 1, yadeaQualityControl.selectedSegmentIndex))
+        return YadeaQualityPreset.allCases[index]
+    }
     private var motorcycleLoadedAddressKey: String?
     private var motorcycleScanner: ThinkerRideBLE?
     private var motorcycleScanGeneration = 0
@@ -317,9 +334,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let headUnitOutput = ChoiceMenu(items: HeadUnitOutput.menuOrder.map(\.title))
     private enum HeadUnitOutput: Int {
         // Persisted in headUnitOutputV2. Append new modes after existing values.
-        case browser, carLife, airPlay, tailing, ninebot, zeeho, ninebotSeven, ninebot43, zeehoSEPlus, zeehoAE2, cfmoto5, cfmoto62, cfmoto700MT, cfmoto800MT, cfmoto675SRR, benelliTRK, vogeDS800X, zontes368E, zontes368G, zontes703RR, qjSRT550, kove625X, moriniXCape1200, kove450Rally, kove800X, shouqu, zeehoAE4i, koveInstrument, zxmoto25, zxmoto26, ns150la, sundiroNS125LA
+        case browser, carLife, airPlay, tailing, ninebot, zeeho, ninebotSeven, ninebot43, zeehoSEPlus, zeehoAE2, cfmoto5, cfmoto62, cfmoto700MT, cfmoto800MT, cfmoto675SRR, benelliTRK, vogeDS800X, zontes368E, zontes368G, zontes703RR, qjSRT550, kove625X, moriniXCape1200, kove450Rally, kove800X, shouqu, zeehoAE4i, koveInstrument, zxmoto25, zxmoto26, ns150la, sundiroNS125LA, yadea5
         // Display order is independent of the persisted raw values above.
-        static let menuOrder: [Self] = [.browser, .carLife, .airPlay, .ninebot43, .ninebot, .ninebotSeven, .tailing, .zeeho, .zeehoSEPlus, .zeehoAE2, .zeehoAE4i, .cfmoto5, .cfmoto62, .cfmoto700MT, .cfmoto800MT, .cfmoto675SRR, .shouqu, .ns150la, .sundiroNS125LA, .zxmoto25, .zxmoto26, .benelliTRK, .vogeDS800X, .zontes368E, .zontes368G, .zontes703RR, .qjSRT550, .kove625X, .koveInstrument, .moriniXCape1200, .kove450Rally, .kove800X]
+        static let menuOrder: [Self] = [.browser, .carLife, .airPlay, .ninebot43, .ninebot, .ninebotSeven, .tailing, .zeeho, .zeehoSEPlus, .zeehoAE2, .zeehoAE4i, .yadea5, .cfmoto5, .cfmoto62, .cfmoto700MT, .cfmoto800MT, .cfmoto675SRR, .shouqu, .ns150la, .sundiroNS125LA, .zxmoto25, .zxmoto26, .benelliTRK, .vogeDS800X, .zontes368E, .zontes368G, .zontes703RR, .qjSRT550, .kove625X, .koveInstrument, .moriniXCape1200, .kove450Rally, .kove800X]
         var menuIndex: Int { Self.menuOrder.firstIndex(of: self)! }
         var isZXMoto: Bool { self == .zxmoto25 || self == .zxmoto26 }
         var zxmotoPresetAddress: String? {
@@ -385,6 +402,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             case .shouqu: return .shouqu
             case .ns150la: return .ns150la
             case .sundiroNS125LA: return .sundiroNS125LA
+            case .yadea5: return .yadea5
             default: return nil
             }
         }
@@ -1395,6 +1413,18 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             }
             config.motorcycleAddress = (motorcycleAddressField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             config.motorcycleBluetoothID = UserDefaults.standard.string(forKey: motorcycleBluetoothKey).flatMap(UUID.init(uuidString:))
+            if profile.transport == .yadea {
+                config.yadeaScalePercent = Double(yadeaScaleSlider.value) * 100
+                config.yadeaVerticalPercent = Double(yadeaVerticalSlider.value) * 100
+                config.yadeaFPSPreset = selectedYadeaFPSPreset
+                config.yadeaQualityPreset = selectedYadeaQualityPreset
+                config.yadeaAutoReconnect = yadeaAutoReconnectSwitch.isOn
+                var tokens: [String: String] = [:]
+                for (index, action) in YadeaKeyAction.allCases.enumerated() {
+                    tokens[action.rawValue] = yadeaKeyFields[index].text ?? ""
+                }
+                config.yadeaKeyMap = tokens
+            }
         }
         if let profile = cfmotoProfile {
             config.cfmotoAddress = (cfmotoAddressField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2178,6 +2208,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         zeehoSEPlusVideoModeControl.isEnabled = value
         motorcycleAddressField.isEnabled = value
         eryaVideoPortField.isEnabled = value; eryaControlPortField.isEnabled = value
+        yadeaFPSControl.isEnabled = value
+        yadeaQualityControl.isEnabled = value
+        yadeaAutoReconnectSwitch.isEnabled = value
+        yadeaScaleSlider.isEnabled = value
+        yadeaVerticalSlider.isEnabled = value
         zeehoAE4iFrameRateControl.isEnabled = value
         zeehoAE4iBitrateControl.isEnabled = value
         zeehoAE4iEncodeProfileControl.isEnabled = value
@@ -2387,6 +2422,7 @@ extension ReceiverViewController {
             (CWL("九号"), [.ninebot43, .ninebot, .ninebotSeven]),
             (CWL("台铃"), [.tailing]),
             (CWL("极核"), [.zeeho, .zeehoSEPlus, .zeehoAE2, .zeehoAE4i]),
+            (CWL("雅迪"), [.yadea5]),
             (CWL("春风"), [.cfmoto5, .cfmoto62, .cfmoto700MT, .cfmoto800MT, .cfmoto675SRR]),
             (CWL("首驱"), [.shouqu]),
             (CWL("本田"), [.ns150la, .sundiroNS125LA]),
@@ -2486,7 +2522,25 @@ extension ReceiverViewController {
         }
         motorcycleAddressField.keyboardType = .decimalPad
         motorcycleAddressField.addTarget(self, action: #selector(saveMotorcycleAddress), for: .editingDidEnd)
+        yadeaFPSControl.addTarget(self, action: #selector(yadeaSettingsChanged), for: .valueChanged)
+        yadeaQualityControl.addTarget(self, action: #selector(yadeaSettingsChanged), for: .valueChanged)
+        yadeaAutoReconnectSwitch.addTarget(self, action: #selector(yadeaSettingsChanged), for: .valueChanged)
+        yadeaScaleSlider.minimumValue = 0.7
+        yadeaScaleSlider.maximumValue = 1.4
+        yadeaScaleSlider.addTarget(self, action: #selector(yadeaSettingsChanged), for: .valueChanged)
+        yadeaVerticalSlider.minimumValue = -0.4
+        yadeaVerticalSlider.maximumValue = 0.4
+        yadeaVerticalSlider.addTarget(self, action: #selector(yadeaSettingsChanged), for: .valueChanged)
+        for field in yadeaKeyFields {
+            field.keyboardType = .asciiCapable
+            field.autocapitalizationType = .allCharacters
+            field.autocorrectionType = .no
+            field.spellCheckingType = .no
+            field.addTarget(self, action: #selector(yadeaSettingsChanged), for: .editingDidEnd)
+        }
+        yadeaKeyHint.text = CWL("投屏时按一下车把按键，日志里会出现「仪表上行 1A 01 00」这样的十六进制串，把它填进上面「仪表按键」对应动作，改完立即生效。")
         loadMotorcycleAddress()
+        loadYadeaSettings()
         cfmotoAddressField.text = defaults.string(forKey: "cfmotoAddress") ?? "192.168.0.1"
         cfmotoAddressField.keyboardType = .decimalPad
         cfmotoAddressField.addTarget(self, action: #selector(saveHeadUnitOutput), for: .editingDidEnd)
@@ -2531,7 +2585,7 @@ extension ReceiverViewController {
         }
         nameField.addTarget(self, action: #selector(receiverNameChanged), for: .editingDidEnd)
         channelField.keyboardType = .numberPad
-        [nameField, ipField, ssidField, passwordField, channelField, carLifeAddressField, tailingAddressField, zxmotoAddressField, zxmotoPortField, ninebotAddressField, ninebot43AddressField, zeehoAddressField, zeehoSEPlusAddressField, cfmotoAddressField, motorcycleAddressField, eryaVideoPortField, eryaControlPortField, videoOutputPortField, secureVideoOutputPortField, httpsDomainField, httpsTokenField].forEach {
+        ([nameField, ipField, ssidField, passwordField, channelField, carLifeAddressField, tailingAddressField, zxmotoAddressField, zxmotoPortField, ninebotAddressField, ninebot43AddressField, zeehoAddressField, zeehoSEPlusAddressField, cfmotoAddressField, motorcycleAddressField, eryaVideoPortField, eryaControlPortField, videoOutputPortField, secureVideoOutputPortField, httpsDomainField, httpsTokenField] + yadeaKeyFields).forEach {
             $0.returnKeyType = .done
             $0.addTarget($0, action: #selector(UIResponder.resignFirstResponder), for: .editingDidEndOnExit)
             if $0.inputAccessoryView == nil {
@@ -2600,6 +2654,36 @@ extension ReceiverViewController {
         UserDefaults.standard.set(motorcycleAddressField.text ?? "", forKey: key)
         UserDefaults.standard.set(eryaVideoPortField.text ?? "", forKey: key + "-videoPort")
         UserDefaults.standard.set(eryaControlPortField.text ?? "", forKey: key + "-controlPort")
+    }
+    private func loadYadeaSettings() {
+        let defaults = UserDefaults.standard
+        let fpsPreset = YadeaFPSPreset.load(from: defaults)
+        yadeaFPSControl.selectedSegmentIndex = YadeaFPSPreset.allCases.firstIndex(of: fpsPreset) ?? 0
+        let qualityPreset = YadeaQualityPreset.load(from: defaults)
+        yadeaQualityControl.selectedSegmentIndex = YadeaQualityPreset.allCases.firstIndex(of: qualityPreset) ?? 1
+        yadeaAutoReconnectSwitch.isOn = defaults.object(forKey: "yadeaAutoReconnect") as? Bool ?? true
+        yadeaScaleSlider.value = Float((defaults.object(forKey: "yadeaScalePercent") as? Double ?? 100) / 100)
+        yadeaVerticalSlider.value = Float((defaults.object(forKey: "yadeaVerticalPercent") as? Double ?? 0) / 100)
+        for (index, action) in YadeaKeyAction.allCases.enumerated() {
+            yadeaKeyFields[index].text = defaults.string(forKey: action.storageKey) ?? ""
+        }
+        refreshYadeaValueLabels()
+    }
+    private func refreshYadeaValueLabels() {
+        yadeaScaleValue.text = String(format: "%.0f%%", Double(yadeaScaleSlider.value) * 100)
+        yadeaVerticalValue.text = String(format: "%+.0f%%", Double(yadeaVerticalSlider.value) * 100)
+    }
+    @objc private func yadeaSettingsChanged() {
+        let defaults = UserDefaults.standard
+        defaults.set(selectedYadeaFPSPreset.rawValue, forKey: YadeaFPSPreset.storageKey)
+        defaults.set(selectedYadeaQualityPreset.rawValue, forKey: YadeaQualityPreset.storageKey)
+        defaults.set(yadeaAutoReconnectSwitch.isOn, forKey: "yadeaAutoReconnect")
+        defaults.set(Double(yadeaScaleSlider.value) * 100, forKey: "yadeaScalePercent")
+        defaults.set(Double(yadeaVerticalSlider.value) * 100, forKey: "yadeaVerticalPercent")
+        for (index, action) in YadeaKeyAction.allCases.enumerated() {
+            defaults.set(yadeaKeyFields[index].text ?? "", forKey: action.storageKey)
+        }
+        refreshYadeaValueLabels()
     }
     private var offersInstrumentQRImport: Bool {
         !running && !waitingForNetwork &&
@@ -3554,6 +3638,17 @@ extension ReceiverViewController {
                 if profile.transport == .erya {
                     rows.append(.field(CWL("画面 TCP 端口"), eryaVideoPortField, placeholder: "11111"))
                     rows.append(.field(CWL("控制 TCP 端口"), eryaControlPortField, placeholder: "11113"))
+                }
+                if profile.transport == .yadea {
+                    rows.append(.control(CWL("目标帧率"), icon: ("gauge.with.dots.needle.67percent", .systemGreen), yadeaFPSControl))
+                    rows.append(.control(CWL("画质与抗卡顿"), icon: ("sparkles.tv", .systemOrange), yadeaQualityControl))
+                    rows.append(.control(CWL("断线自动重连"), icon: ("arrow.triangle.2.circlepath", .systemBlue), yadeaAutoReconnectSwitch))
+                    rows.append(.slider(CWL("画面缩放"), yadeaScaleSlider, value: yadeaScaleValue))
+                    rows.append(.slider(CWL("上下位置"), yadeaVerticalSlider, value: yadeaVerticalValue))
+                    for (index, action) in YadeaKeyAction.allCases.enumerated() {
+                        rows.append(.field(action.title, yadeaKeyFields[index], placeholder: "1A 01 00"))
+                    }
+                    rows.append(.note(yadeaKeyHint))
                 }
                 rows += instrumentQRRows()
                 if profile.transport == .thinkerRide {

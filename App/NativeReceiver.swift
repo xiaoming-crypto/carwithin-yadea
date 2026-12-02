@@ -182,10 +182,19 @@ final class NativeReceiver {
                     self.motorcyclePXC.start(localAddress: configuration.address, targetAddress: address, phone: phone,
                         profile: profile.pxcProfile, onState: state, onLog: log, requestKeyframe: keyframe, onGiveUp: onGiveUp)
                 } else {
-                    let target = address.isEmpty ? (PxcConnection.gateway(for: configuration.address) ?? profile.defaultAddress) : address
+                    let target = profile.transport == .yadea
+                        ? address
+                        : (address.isEmpty ? (PxcConnection.gateway(for: configuration.address) ?? profile.defaultAddress) : address)
                     self.motorcycle.start(localAddress: configuration.address, targetAddress: target,
                         device: configuration.motorcycleBluetoothID, profile: profile,
                         eryaVideoPort: configuration.eryaVideoPort, eryaControlPort: configuration.eryaControlPort,
+                        yadeaScale: configuration.yadeaScalePercent / 100,
+                        yadeaVertical: configuration.yadeaVerticalPercent / 100,
+                        yadeaKeyMap: YadeaKeyMap(raw: configuration.yadeaKeyMap),
+                        yadeaFPSPreset: configuration.yadeaFPSPreset,
+                        yadeaQualityPreset: configuration.yadeaQualityPreset,
+                        yadeaAutoReconnect: configuration.yadeaAutoReconnect,
+                        onControl: { [weak self] in self?.press($0) },
                         onState: state, onLog: log, requestKeyframe: keyframe)
                 }
             }

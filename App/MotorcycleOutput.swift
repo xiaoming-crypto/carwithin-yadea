@@ -15,11 +15,20 @@ final class MotorcycleOutput {
 
     func start(localAddress: String, targetAddress: String, device: UUID?, profile: MotorcycleProfile,
                eryaVideoPort: UInt16 = 11111, eryaControlPort: UInt16 = 11113,
+               yadeaScale: Double = 1, yadeaVertical: Double = 0,
+               yadeaKeyMap: YadeaKeyMap = YadeaKeyMap(),
+               yadeaFPSPreset: YadeaFPSPreset = .auto,
+               yadeaQualityPreset: YadeaQualityPreset = .balanced,
+               yadeaAutoReconnect: Bool = true,
+               onControl: @escaping (CarPlayControl) -> Void = { _ in },
                onState: @escaping (String) -> Void, onLog: @escaping (String) -> Void,
                requestKeyframe: @escaping () -> Void) {
         stop()
         let next = Session(queue: queue, localAddress: localAddress, targetAddress: targetAddress,
                            device: device, profile: profile, eryaVideoPort: eryaVideoPort, eryaControlPort: eryaControlPort,
+                           yadeaScale: yadeaScale, yadeaVertical: yadeaVertical, yadeaKeyMap: yadeaKeyMap,
+                           yadeaFPSPreset: yadeaFPSPreset, yadeaQualityPreset: yadeaQualityPreset,
+                           yadeaAutoReconnect: yadeaAutoReconnect, onControl: onControl,
                            onState: onState, onLog: onLog, requestKeyframe: requestKeyframe)
         session = next
         next.start()
@@ -60,6 +69,14 @@ final class MotorcycleOutput {
         private let yunmo: YunmoConnection?
         private let thinker: ThinkerRideConnection?
         private let shouqu: ShouquConnection?
+        private var activeYadea: YadeaConnection?
+        private let yadeaScale: Double
+        private let yadeaVertical: Double
+        private let yadeaKeyMap: YadeaKeyMap
+        private let yadeaFPSPreset: YadeaFPSPreset
+        private let yadeaQualityPreset: YadeaQualityPreset
+        private let yadeaAutoReconnect: Bool
+        private let onControl: (CarPlayControl) -> Void
         private let localAddress: String
         private let targetAddress: String
         private let device: UUID?
@@ -69,12 +86,17 @@ final class MotorcycleOutput {
         private var waitingForIDR = true
         private var latest: CVPixelBuffer?
         private lazy var compositor = CIContext(options: [.useSoftwareRenderer: true, .cacheIntermediates: false])
+        private lazy var yadeaCompositor = CIContext(options: [.cacheIntermediates: false])
         private var lastKeyframe = -Double.infinity
         private var lastCodecFailure = -Double.infinity
         private var status = ""
 
         init(queue: DispatchQueue, localAddress: String, targetAddress: String, device: UUID?,
-             profile: MotorcycleProfile, eryaVideoPort: UInt16, eryaControlPort: UInt16, onState: @escaping (String) -> Void, onLog: @escaping (String) -> Void,
+             profile: MotorcycleProfile, eryaVideoPort: UInt16, eryaControlPort: UInt16,
+             yadeaScale: Double, yadeaVertical: Double, yadeaKeyMap: YadeaKeyMap,
+             yadeaFPSPreset: YadeaFPSPreset, yadeaQualityPreset: YadeaQualityPreset,
+             yadeaAutoReconnect: Bool, onControl: @escaping (CarPlayControl) -> Void,
+             onState: @escaping (String) -> Void, onLog: @escaping (String) -> Void,
              requestKeyframe: @escaping () -> Void) {
             self.queue = queue
             self.eryaVideoPort = eryaVideoPort; self.eryaControlPort = eryaControlPort
@@ -82,6 +104,13 @@ final class MotorcycleOutput {
             self.profile = profile
             self.encodeWidth = profile.width
             self.encodeHeight = profile.height
+            self.yadeaScale = yadeaScale
+            self.yadeaVertical = yadeaVertical
+            self.yadeaKeyMap = yadeaKeyMap
+            self.yadeaFPSPreset = yadeaFPSPreset
+            self.yadeaQualityPreset = yadeaQualityPreset
+            self.yadeaAutoReconnect = yadeaAutoReconnect
+            self.onControl = onControl
             self.localAddress = localAddress; self.targetAddress = targetAddress; self.device = device
             self.yunmo = profile.transport == .yunmo ? YunmoConnection(kove625X: profile == .kove625X, log: onLog) : nil
             self.thinker = profile.transport == .thinkerRide ? ThinkerRideConnection(profile: profile, log: onLog) : nil
@@ -94,6 +123,11 @@ final class MotorcycleOutput {
         func start() {
             report("正在连接\(profile.title)仪表…")
             DispatchQueue.global(qos: .userInitiated).async { [self] in
+                if profile.transport == .yadea {
+                    runYadeaLoop()
+                    queue.async { [self] in close() }
+                    return
+                }
                 do {
                     let size: (Int, Int)
                     if let erya { size = try erya.start(local: localAddress, target: targetAddress, videoPort: eryaVideoPort, controlPort: eryaControlPort) }
@@ -169,7 +203,182 @@ final class MotorcycleOutput {
 
         private var active: Bool { lock.withLock { !cancelled } }
 
-        func cancel() { lock.withLock { cancelled = true }; erya?.close(); yunmo?.close(); thinker?.close(); shouqu?.close() }
+        func cancel() {
+            let yadea = lock.withLock { () -> YadeaConnection? in
+                cancelled = true
+                let current = activeYadea
+                activeYadea = nil
+                return current
+            }
+            erya?.close(); yunmo?.close(); thinker?.close(); shouqu?.close()
+            yadea?.close(sendStop: true)
+        }
+
+        private func runYadeaLoop() {
+            var reconnectAttempt = 0
+            var reusableBuffer: CVPixelBuffer?
+            while active {
+                let conn = YadeaConnection(
+                    keyMap: yadeaKeyMap,
+                    onKey: { [onControl] action in onControl(action.control) },
+                    log: onLog
+                )
+                lock.withLock { activeYadea = conn }
+                do {
+                    let resolvedLocal = ReceiverConfiguration.wifiIPv4Address() ?? localAddress
+                    let resolvedTarget = targetAddress.isEmpty
+                        ? (PxcConnection.gateway(for: resolvedLocal) ?? YadeaProtocol.defaultTarget)
+                        : targetAddress
+                    let canvas = try conn.start(local: resolvedLocal, target: resolvedTarget)
+                    guard active else {
+                        conn.close(sendStop: true)
+                        break
+                    }
+                    encodeWidth = canvas.width
+                    encodeHeight = canvas.height
+                    let effectiveFPS = yadeaFPSPreset.resolvedFPS(dashboardMaxFPS: canvas.maxFPS)
+                    let frameInterval = 1.0 / Double(effectiveFPS)
+                    if reconnectAttempt > 0 {
+                        onLog("雅迪：第 \(reconnectAttempt) 次自动重连成功（\(resolvedLocal.isEmpty ? "本机" : resolvedLocal) → \(resolvedTarget)）")
+                        reconnectAttempt = 0
+                    }
+                    report("仪表已连接，等待 CarPlay 画面…")
+
+                    var nextFrame = ProcessInfo.processInfo.systemUptime
+                    var congestionLevel = 0
+                    var cleanFrames = 0
+
+                    while active {
+                        try conn.checkHealth()
+                        let image: CVPixelBuffer? = queue.sync { latest }
+                        guard let image else {
+                            Thread.sleep(forTimeInterval: 0.03)
+                            continue
+                        }
+                        let now = ProcessInfo.processInfo.systemUptime
+                        let remaining = nextFrame - now
+                        if remaining > 0 {
+                            Thread.sleep(forTimeInterval: min(remaining, 0.008))
+                            continue
+                        }
+                        nextFrame = max(now, nextFrame + frameInterval)
+                        guard active else { break }
+
+                        guard let jpeg = try encodeYadeaJPEG(from: image, buffer: &reusableBuffer, congestionLevel: congestionLevel) else {
+                            continue
+                        }
+                        let outcome = try conn.write(
+                            jpeg,
+                            pacingBatch: yadeaQualityPreset.pacingBatch,
+                            pacingDelayMicros: yadeaQualityPreset.pacingDelayMicros
+                        )
+                        switch outcome {
+                        case .congested:
+                            cleanFrames = 0
+                            if congestionLevel < 2 {
+                                congestionLevel += 1
+                                onLog("雅迪：检测到传输拥塞，自动下调压图档位（\(congestionLevel)）")
+                            }
+                        case .sent:
+                            cleanFrames += 1
+                            if congestionLevel > 0, cleanFrames >= 30 {
+                                congestionLevel -= 1
+                                cleanFrames = 0
+                                onLog("雅迪：链路恢复平稳，回升压图档位（\(congestionLevel)）")
+                            }
+                        }
+                        report("正在投屏 · \(encodeWidth)×\(encodeHeight) · JPEG · \(effectiveFPS) FPS · \(yadeaQualityPreset.title)")
+                    }
+                    lock.withLock {
+                        if activeYadea === conn { activeYadea = nil }
+                    }
+                    conn.close(sendStop: true)
+                    break
+                } catch {
+                    lock.withLock {
+                        if activeYadea === conn { activeYadea = nil }
+                    }
+                    conn.close(sendStop: false)
+                    guard active else { break }
+                    guard yadeaAutoReconnect else {
+                        onLog("\(profile.title)输出失败：\(error.localizedDescription)")
+                        report("\(profile.title)连接失败：\(error.localizedDescription)")
+                        break
+                    }
+                    reconnectAttempt += 1
+                    let backoffSeconds = [1, 2, 3, 5][min(reconnectAttempt - 1, 3)]
+                    onLog("雅迪连接中断（\(error.localizedDescription)），\(backoffSeconds) 秒后自动重连（第 \(reconnectAttempt) 次）")
+                    report("雅迪连接中断，\(backoffSeconds)s 后自动重连（第 \(reconnectAttempt) 次）…")
+                    let deadline = ProcessInfo.processInfo.systemUptime + Double(backoffSeconds)
+                    while active && ProcessInfo.processInfo.systemUptime < deadline {
+                        Thread.sleep(forTimeInterval: 0.1)
+                    }
+                }
+            }
+        }
+
+        private func encodeYadeaJPEG(from image: CVPixelBuffer, buffer: inout CVPixelBuffer?, congestionLevel: Int) throws -> Data? {
+            let width = encodeWidth
+            let height = encodeHeight
+            if let existing = buffer,
+               CVPixelBufferGetWidth(existing) == width,
+               CVPixelBufferGetHeight(existing) == height {
+                // 复用已分配的像素缓冲
+            } else {
+                var created: CVPixelBuffer?
+                let status = CVPixelBufferCreate(
+                    kCFAllocatorDefault,
+                    width,
+                    height,
+                    kCVPixelFormatType_32BGRA,
+                    [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary,
+                    &created
+                )
+                guard status == kCVReturnSuccess, let created else {
+                    throw ConfigurationError("无法分配\(profile.title)缩放画面（\(status)）")
+                }
+                buffer = created
+            }
+            guard let targetBuffer = buffer else { return nil }
+
+            let source = CIImage(cvPixelBuffer: image)
+            // 雅迪 5 寸按「铺满整块面板」发送：取能盖住画布的倍数，再乘输出设置里的缩放滑块。
+            let base = max(CGFloat(width) / source.extent.width, CGFloat(height) / source.extent.height)
+            let scale = base * CGFloat(yadeaScale)
+            let scaled = source.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            let centerY = (CGFloat(height) - scaled.extent.height) / 2
+            let positioned = scaled.transformed(by: CGAffineTransform(
+                translationX: (CGFloat(width) - scaled.extent.width) / 2,
+                y: centerY + CGFloat(height) * CGFloat(yadeaVertical)
+            ))
+            let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+            let rgb = CGColorSpaceCreateDeviceRGB()
+            yadeaCompositor.render(
+                positioned.composited(over: CIImage(color: .black)).cropped(to: bounds),
+                to: targetBuffer,
+                bounds: bounds,
+                colorSpace: rgb
+            )
+
+            let outputImage = CIImage(cvPixelBuffer: targetBuffer)
+            let qualities = yadeaQualityPreset.qualities
+            let startIndex = min(congestionLevel, max(0, qualities.count - 1))
+            let budgetScale: Double = congestionLevel == 0 ? 1.0 : (congestionLevel == 1 ? 0.75 : 0.55)
+            let targetLimit = min(YadeaProtocol.maximumJPEGBytes, Int(Double(yadeaQualityPreset.targetBytes) * budgetScale))
+
+            var fallbackData: Data?
+            for index in startIndex ..< qualities.count {
+                if let data = yadeaCompositor.jpegRepresentation(
+                    of: outputImage,
+                    colorSpace: rgb,
+                    options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: qualities[index]]
+                ) {
+                    if data.count <= targetLimit { return data }
+                    if data.count <= YadeaProtocol.maximumJPEGBytes { fallbackData = data }
+                }
+            }
+            return fallbackData
+        }
 
         func append(_ data: Data, keyframe: Bool) {
             let (accepted, needsKeyframe) = lock.withLock {
@@ -311,7 +520,13 @@ final class MotorcycleOutput {
 
         func close() {
             lock.withLock { acceptingFrames = false }
+            let yadea = lock.withLock { () -> YadeaConnection? in
+                let current = activeYadea
+                activeYadea = nil
+                return current
+            }
             erya?.close(); yunmo?.close(); thinker?.close(); shouqu?.close()
+            yadea?.close(sendStop: true)
             decoder?.invalidate()
             decoder = nil
             encoder?.invalidate()

@@ -1,0 +1,194 @@
+name: Build CarWithin Yadea IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_id:
+        description: "Bundle Identifier"
+        required: false
+        default: "com.hanlinzhou.SameDeviceCarPlayPoC"
+      create_release:
+        description: "Publish GitHub Release"
+        type: boolean
+        required: false
+        default: true
+  push:
+    branches: [main]
+    paths:
+      - "App/**"
+      - "Sources/**"
+      - "Tools/generate_project.py"
+      - "Tools/YadeaProtocolSmoke.swift"
+      - "Tools/test_yadea.sh"
+      - ".github/workflows/build-ipa.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      BUNDLE_ID: ${{ github.event.inputs.bundle_id || 'com.hanlinzhou.SameDeviceCarPlayPoC' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run protocol smoke tests
+        run: |
+          set -euo pipefail
+          bash Tools/test_yadea.sh
+          bash Tools/test_motorcycle.sh
+
+      - name: Stage MFi identity from GitHub Secrets
+        env:
+          MFI_CERT_P7B_B64: ${{ secrets.MFI_CERT_P7B_B64 }}
+          MFI_LEAF_CER_B64: ${{ secrets.MFI_LEAF_CER_B64 }}
+          MFI_PRIVATE_X963_B64: ${{ secrets.MFI_PRIVATE_X963_B64 }}
+          MFI_IDENTITY_IPA_URL: ${{ secrets.MFI_IDENTITY_IPA_URL }}
+        run: |
+          set -euo pipefail
+          mkdir -p App/BundledIdentity
+          EMBEDDED="false"
+
+          if [ -n "${MFI_CERT_P7B_B64:-}" ] && [ -n "${MFI_LEAF_CER_B64:-}" ] && [ -n "${MFI_PRIVATE_X963_B64:-}" ]; then
+            printf '%s' "$MFI_CERT_P7B_B64" | tr -d '\r\n ' | base64 --decode > App/BundledIdentity/certificate.p7b
+            printf '%s' "$MFI_LEAF_CER_B64" | tr -d '\r\n ' | base64 --decode > App/BundledIdentity/leaf.cer
+            printf '%s' "$MFI_PRIVATE_X963_B64" | tr -d '\r\n ' | base64 --decode > App/BundledIdentity/private.x963
+            if [ -s App/BundledIdentity/certificate.p7b ] && [ -s App/BundledIdentity/leaf.cer ] && [ -s App/BundledIdentity/private.x963 ]; then
+              EMBEDDED="true"
+              echo "Embedded MFi identity from Secrets (3 files)."
+            else
+              echo "::error::Decoded MFi secret files are empty."
+              exit 1
+            fi
+          elif [ -n "${MFI_IDENTITY_IPA_URL:-}" ]; then
+            curl -fsSL -o /tmp/identity.ipa "$MFI_IDENTITY_IPA_URL"
+            rm -rf /tmp/identity && mkdir -p /tmp/identity
+            unzip -q /tmp/identity.ipa -d /tmp/identity
+            IDAPP=$(find /tmp/identity/Payload -maxdepth 1 -name "*.app" | head -1)
+            if [ -n "$IDAPP" ]; then
+              for f in certificate.p7b leaf.cer private.x963; do
+                if [ -f "$IDAPP/$f" ]; then
+                  cp "$IDAPP/$f" "App/BundledIdentity/$f"
+                fi
+              done
+            fi
+            rm -rf /tmp/identity /tmp/identity.ipa
+            if [ -s App/BundledIdentity/certificate.p7b ] && [ -s App/BundledIdentity/leaf.cer ] && [ -s App/BundledIdentity/private.x963 ]; then
+              EMBEDDED="true"
+              echo "Embedded MFi identity from MFI_IDENTITY_IPA_URL."
+            else
+              echo "::warning::MFI_IDENTITY_IPA_URL did not contain all 3 MFi identity files."
+            fi
+          else
+            echo "::warning::No MFi Secrets configured. Building pure unsigned IPA without embedded MFi identity."
+          fi
+
+          echo "MFI_EMBEDDED=$EMBEDDED" >> "$GITHUB_ENV"
+
+      - name: Generate Xcode project
+        run: |
+          set -euo pipefail
+          TDS_BUNDLE_IDENTIFIER="$BUNDLE_ID" python3 Tools/generate_project.py
+          xcodebuild -version
+
+      - name: Build unsigned iOS app
+        run: |
+          set -eo pipefail
+          mkdir -p build out
+          set +e
+          xcodebuild -project TDSCarKit.xcodeproj \
+            -scheme TDSCarKit \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/source \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            ONLY_ACTIVE_ARCH=NO \
+            PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
+            build > build/xcodebuild.log 2>&1
+          rc=$?
+          set -e
+          grep -E "error:|BUILD SUCCEEDED|BUILD FAILED" build/xcodebuild.log | tail -n 50 || true
+          if [ "$rc" -ne 0 ] || ! grep -q "BUILD SUCCEEDED" build/xcodebuild.log; then
+            cp build/xcodebuild.log out/xcodebuild.log || true
+            echo "::error::xcodebuild failed with exit code $rc"
+            exit 1
+          fi
+
+      - name: Package IPA
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          APP=$(find build/source/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          if [ -z "$APP" ]; then
+            echo "::error::No .app bundle produced."
+            exit 1
+          fi
+
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist")
+          BUILD_NUM=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist")
+          SHORT_SHA="${GITHUB_SHA::7}"
+          IPA_NAME="CarWithin-Yadea-${VERSION}-${SHORT_SHA}-unsigned.ipa"
+
+          MFI_STATUS="未嵌入（需自备或配置 Secrets）"
+          if [ -f "$APP/certificate.p7b" ] && [ -f "$APP/leaf.cer" ] && [ -f "$APP/private.x963" ]; then
+            MFI_STATUS="已嵌入 MFi 身份文件（certificate.p7b / leaf.cer / private.x963）"
+          elif [ "${MFI_EMBEDDED:-false}" = "true" ]; then
+            echo "::error::MFi files were staged but missing from built .app bundle."
+            exit 1
+          fi
+
+          rm -rf /tmp/ipa && mkdir -p /tmp/ipa/Payload
+          cp -R "$APP" /tmp/ipa/Payload/
+          (cd /tmp/ipa && zip -qry "$GITHUB_WORKSPACE/out/$IPA_NAME" Payload)
+          rm -rf /tmp/ipa
+
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "BUILD_NUM=$BUILD_NUM" >> "$GITHUB_ENV"
+          echo "IPA_NAME=$IPA_NAME" >> "$GITHUB_ENV"
+          echo "MFI_STATUS=$MFI_STATUS" >> "$GITHUB_ENV"
+
+          {
+            echo "### 构建成功"
+            echo "- 文件：\`$IPA_NAME\`"
+            echo "- 版本：\`$VERSION ($BUILD_NUM)\`"
+            echo "- Bundle ID：\`$BUNDLE_ID\`"
+            echo "- MFi 身份：$MFI_STATUS"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload build artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: carwithin-yadea-ipa
+          path: out/*
+          if-no-files-found: ignore
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push' || inputs.create_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="yadea-${VERSION}-$(date -u +%Y%m%d-%H%M%S)"
+          NOTES=$(cat <<EOF
+          基于上游 CarWithin (${VERSION}) 构建的雅迪 5 寸优化版（未签名 IPA，安装前请使用个人签名工具签名）。
+
+          - **构建提交**: \`${GITHUB_SHA::7}\`
+          - **Bundle ID**: \`${BUNDLE_ID}\`
+          - **MFi 身份**: ${MFI_STATUS}
+          - **核心优化**:
+            - 独立 GPU 渲染与 JPEG 编码线程，不再阻塞 H.264 解码队列
+            - UDP 分片微间隔 Pacing + 拥塞自动降档退避 + 缓冲扩容
+            - 心跳容错 + 控制面断线检测 + 指数退避自动重连
+            - 支持目标帧率档位与画质/抗卡顿档位调节
+          EOF
+          )
+          gh release create "$TAG" "out/${IPA_NAME}" \
+            --title "CarWithin Yadea ${VERSION} (${GITHUB_SHA::7})" \
+            --notes "$NOTES"
