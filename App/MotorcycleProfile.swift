@@ -40,7 +40,7 @@ enum MotorcycleProfile: String, CaseIterable {
     var fps: Int { transport == .shouqu ? 5 : (transport == .yunmo || transport == .erya || transport == .yadea) ? 10 : 30 }
     /// 本田车机固定把自己放在 P2P 网关位。
     var defaultAddress: String {
-        if self == .yadea5 { return YadeaProtocol.defaultTarget }
+        if self == .yadea5 { return "192.168.7.1" }
         if self == .sundiroNS125LA { return "192.168.13.1" }
         return transport == .yunmo ? "192.168.4.1" : ""
     }
