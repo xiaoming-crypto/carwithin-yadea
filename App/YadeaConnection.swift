@@ -92,17 +92,10 @@ final class YadeaConnection: @unchecked Sendable {
                 )
                 let sendStatus = try sendPacketBuffer(descriptor: descriptor)
                 if sendStatus == .congested {
-                    // 丢弃本帧剩余分片，避免半帧无谓占用链路并触发短退避。
+                    // 丢弃本帧剩余分片，避免半帧无谓占用链路；ENOBUFS 属于无线队列瞬时拥塞，交给外层退避而不拆断控制连接。
                     consecutiveCongestions += 1
-                    if consecutiveCongestions == 1 || consecutiveCongestions % 5 == 0 {
-                        log("雅迪：UDP 发送缓冲拥塞，丢弃当前帧以防卡死（连续 \(consecutiveCongestions) 次）")
-                    }
-                    Darwin.usleep(2_000)
-                    if consecutiveCongestions >= 15 {
-                        let error = TailingError.system("雅迪 UDP 持续拥塞", ENOBUFS)
-                        markDisconnected(error)
-                        close(sendStop: false)
-                        throw error
+                    if consecutiveCongestions == 1 || consecutiveCongestions % 10 == 0 {
+                        log("雅迪：UDP 发送缓冲拥塞，暂丢当前帧并退避（连续 \(consecutiveCongestions) 次）")
                     }
                     return .congested
                 }
@@ -134,7 +127,7 @@ final class YadeaConnection: @unchecked Sendable {
         guard !isClosed, descriptor >= 0 else { throw TailingError.closed }
     }
 
-    func close(sendStop: Bool = true) {
+    func close(sendStop: Bool = true, sendNavEnd: Bool = true) {
         condition.lock()
         let alreadyClosed = closed
         closed = true
@@ -148,10 +141,15 @@ final class YadeaConnection: @unchecked Sendable {
         guard !alreadyClosed else { return }
         if let socket {
             if sendStop {
-                // 和 1.0.5 的雅迪版一致：正常停止前先发 NAV_END 再发 0x13 停止，短超时避免卡住退出。
-                try? socket.write(YadeaProtocol.frame(.navEnd, YadeaProtocol.navEndPayload()), timeout: 0.5)
-                log("雅迪：已发送 NAV_END")
-                try? socket.write(YadeaProtocol.frame(.stop, YadeaProtocol.stopPayload()), timeout: 0.5)
+                if sendNavEnd {
+                    // 和 1.0.5 的雅迪版一致：正常停止前先发 NAV_END 再发 0x13 停止，短超时避免卡住退出。
+                    try? socket.write(YadeaProtocol.frame(.navEnd, YadeaProtocol.navEndPayload()), timeout: 0.4)
+                    log("雅迪：已发送 NAV_END")
+                    try? socket.write(YadeaProtocol.frame(.stop, YadeaProtocol.stopPayload()), timeout: 0.4)
+                } else {
+                    // 异常断开时尝试快速发送 0x13 清理仪表旧会话状态，缩短下次重连等待时间。
+                    try? socket.write(YadeaProtocol.frame(.stop, YadeaProtocol.stopPayload()), timeout: 0.25)
+                }
             }
             socket.close()
         }
@@ -168,29 +166,47 @@ final class YadeaConnection: @unchecked Sendable {
             let socket = try TailingSocket.create()
             do {
                 log("雅迪：TCP \(local.isEmpty ? "本机" : local) → \(target):\(YadeaProtocol.controlPort) 第 \(attempt)/16 次")
-                try socket.connect(localIP: local, remoteIP: target, port: YadeaProtocol.controlPort, timeout: 1.5)
+                try socket.connect(localIP: local, remoteIP: target, port: YadeaProtocol.controlPort, timeout: 1.2)
                 log("雅迪：控制通道已连接")
                 return socket
             } catch {
                 socket.close()
                 guard attempt < 16 else { throw error }
-                Thread.sleep(forTimeInterval: 0.25)
+                Thread.sleep(forTimeInterval: 0.2)
             }
         }
         throw TailingError.timeout("雅迪 8888 控制端口未监听，请确认已加入 YD…ICM 热点并打开仪表投屏页面")
     }
 
     private func awaitCanvas(_ socket: TailingSocket) throws -> YadeaProtocol.Canvas {
-        let deadline = Date().addingTimeInterval(5)
-        while Date() < deadline {
-            let (command, payload) = try YadeaProtocol.readFrame(from: socket, headerTimeout: 1)
-            if command == YadeaProtocol.Command.started.rawValue {
-                return YadeaProtocol.canvas(payload)
+        let deadline = Date().addingTimeInterval(4.0)
+        var resentStart = false
+        while true {
+            if condition.withLock({ closed }) { throw TailingError.closed }
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else { break }
+            do {
+                let (command, payload) = try YadeaProtocol.readFrame(from: socket, headerTimeout: min(1.0, remaining))
+                if command == YadeaProtocol.Command.started.rawValue {
+                    return YadeaProtocol.canvas(payload)
+                }
+                if command == YadeaProtocol.Command.rejected.rawValue {
+                    throw TailingError.protocolFailure("雅迪仪表否定响应 NRC=\(nrc(payload))")
+                }
+                handle(command: command, payload: payload)
+            } catch {
+                if isTimeout(error) {
+                    if !resentStart && deadline.timeIntervalSinceNow < 2.2 {
+                        resentStart = true
+                        try? socket.write(YadeaProtocol.frame(.stop, YadeaProtocol.stopPayload()), timeout: 0.4)
+                        Thread.sleep(forTimeInterval: 0.15)
+                        try socket.write(YadeaProtocol.frame(.start, YadeaProtocol.startPayload()), timeout: 1.0)
+                        log("雅迪：0x20 响应偏慢，已发送 0x13 清理并重发 0x10")
+                    }
+                    continue
+                }
+                throw error
             }
-            if command == YadeaProtocol.Command.rejected.rawValue {
-                throw TailingError.protocolFailure("雅迪仪表否定响应 NRC=\(nrc(payload))")
-            }
-            handle(command: command, payload: payload)
         }
         throw TailingError.timeout("雅迪 0x20 画布参数超时")
     }

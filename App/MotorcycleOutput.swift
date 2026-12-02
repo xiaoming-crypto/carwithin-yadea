@@ -85,8 +85,10 @@ final class MotorcycleOutput {
         private var parameters = VideoParameterSets(codec: .h264)
         private var waitingForIDR = true
         private var latest: CVPixelBuffer?
+        private var latestSequence: UInt64 = 0
         private lazy var compositor = CIContext(options: [.useSoftwareRenderer: true, .cacheIntermediates: false])
-        private lazy var yadeaCompositor = CIContext(options: [.cacheIntermediates: false])
+        // 必须使用 CPU 软件渲染：iOS 在锁屏/后台禁止 GPU/Metal 渲染，否则进程会被系统直接终止。
+        private lazy var yadeaCompositor = CIContext(options: [.useSoftwareRenderer: true, .cacheIntermediates: false])
         private var lastKeyframe = -Double.infinity
         private var lastCodecFailure = -Double.infinity
         private var status = ""
@@ -237,7 +239,6 @@ final class MotorcycleOutput {
                     encodeWidth = canvas.width
                     encodeHeight = canvas.height
                     let effectiveFPS = yadeaFPSPreset.resolvedFPS(dashboardMaxFPS: canvas.maxFPS)
-                    let frameInterval = 1.0 / Double(effectiveFPS)
                     if reconnectAttempt > 0 {
                         onLog("雅迪：第 \(reconnectAttempt) 次自动重连成功（\(resolvedLocal.isEmpty ? "本机" : resolvedLocal) → \(resolvedTarget)）")
                         reconnectAttempt = 0
@@ -247,47 +248,95 @@ final class MotorcycleOutput {
                     var nextFrame = ProcessInfo.processInfo.systemUptime
                     var congestionLevel = 0
                     var cleanFrames = 0
+                    var consecutiveDrops = 0
+                    var lastEncodedSequence: UInt64 = 0
+                    var lastEncodedCongestionLevel = -1
+                    var cachedJPEG: Data?
+                    var lastSentAt: TimeInterval = 0
 
                     while active {
                         try conn.checkHealth()
-                        let image: CVPixelBuffer? = queue.sync { latest }
+                        let (image, seq): (CVPixelBuffer?, UInt64) = queue.sync { (latest, latestSequence) }
                         guard let image else {
                             Thread.sleep(forTimeInterval: 0.03)
                             continue
                         }
-                        let now = ProcessInfo.processInfo.systemUptime
-                        let remaining = nextFrame - now
-                        if remaining > 0 {
-                            Thread.sleep(forTimeInterval: min(remaining, 0.008))
-                            continue
+                        let dynamicFPS: Int
+                        if congestionLevel >= 3 {
+                            dynamicFPS = min(effectiveFPS, 5)
+                        } else if congestionLevel == 2 {
+                            dynamicFPS = min(effectiveFPS, 7)
+                        } else {
+                            dynamicFPS = effectiveFPS
                         }
-                        nextFrame = max(now, nextFrame + frameInterval)
+                        let dynamicInterval = 1.0 / Double(max(1, dynamicFPS))
+                        let now = ProcessInfo.processInfo.systemUptime
+                        let needsReencode = (seq != lastEncodedSequence) || (cachedJPEG == nil) || (congestionLevel > lastEncodedCongestionLevel)
+
+                        if !needsReencode {
+                            let keepaliveInterval = congestionLevel > 0 ? 0.8 : 0.5
+                            if now - lastSentAt < keepaliveInterval {
+                                Thread.sleep(forTimeInterval: 0.025)
+                                continue
+                            }
+                        } else {
+                            let remaining = nextFrame - now
+                            if remaining > 0 {
+                                Thread.sleep(forTimeInterval: min(remaining, 0.008))
+                                continue
+                            }
+                        }
                         guard active else { break }
 
-                        guard let jpeg = try encodeYadeaJPEG(from: image, buffer: &reusableBuffer, congestionLevel: congestionLevel) else {
-                            continue
-                        }
-                        let outcome = try conn.write(
-                            jpeg,
-                            pacingBatch: yadeaQualityPreset.pacingBatch,
-                            pacingDelayMicros: yadeaQualityPreset.pacingDelayMicros
-                        )
-                        switch outcome {
-                        case .congested:
-                            cleanFrames = 0
-                            if congestionLevel < 2 {
-                                congestionLevel += 1
-                                onLog("雅迪：检测到传输拥塞，自动下调压图档位（\(congestionLevel)）")
+                        var sendOutcome: YadeaConnection.WriteOutcome?
+                        try autoreleasepool {
+                            if needsReencode {
+                                if let encodedData = try encodeYadeaJPEG(from: image, buffer: &reusableBuffer, congestionLevel: congestionLevel) {
+                                    cachedJPEG = encodedData
+                                    lastEncodedSequence = seq
+                                    lastEncodedCongestionLevel = congestionLevel
+                                }
                             }
-                        case .sent:
-                            cleanFrames += 1
-                            if congestionLevel > 0, cleanFrames >= 30 {
-                                congestionLevel -= 1
+                            guard let jpeg = cachedJPEG else { return }
+                            let pacingFactor = 1.0 + Double(congestionLevel) * 0.5
+                            let pacingDelay = UInt32(Double(yadeaQualityPreset.pacingDelayMicros) * pacingFactor)
+                            sendOutcome = try conn.write(
+                                jpeg,
+                                pacingBatch: yadeaQualityPreset.pacingBatch,
+                                pacingDelayMicros: pacingDelay
+                            )
+                        }
+
+                        if let outcome = sendOutcome {
+                            switch outcome {
+                            case .congested:
                                 cleanFrames = 0
-                                onLog("雅迪：链路恢复平稳，回升压图档位（\(congestionLevel)）")
+                                consecutiveDrops += 1
+                                if congestionLevel < 3 {
+                                    congestionLevel += 1
+                                    onLog("雅迪：检测到传输拥塞，自动下调压图档位（\(congestionLevel)）")
+                                }
+                                let cooldown = min(0.45, 0.12 * Double(consecutiveDrops))
+                                let cooldownDeadline = ProcessInfo.processInfo.systemUptime + cooldown
+                                while active && ProcessInfo.processInfo.systemUptime < cooldownDeadline {
+                                    try conn.checkHealth()
+                                    Thread.sleep(forTimeInterval: 0.03)
+                                }
+                                nextFrame = ProcessInfo.processInfo.systemUptime + dynamicInterval
+                            case .sent:
+                                let done = ProcessInfo.processInfo.systemUptime
+                                lastSentAt = done
+                                nextFrame = done + dynamicInterval
+                                consecutiveDrops = 0
+                                cleanFrames += 1
+                                if congestionLevel > 0, cleanFrames >= 80 {
+                                    congestionLevel -= 1
+                                    cleanFrames = 0
+                                    onLog("雅迪：链路恢复平稳，回升压图档位（\(congestionLevel)）")
+                                }
                             }
+                            report("正在投屏 · \(encodeWidth)×\(encodeHeight) · JPEG · \(dynamicFPS) FPS · \(yadeaQualityPreset.title)")
                         }
-                        report("正在投屏 · \(encodeWidth)×\(encodeHeight) · JPEG · \(effectiveFPS) FPS · \(yadeaQualityPreset.title)")
                     }
                     lock.withLock {
                         if activeYadea === conn { activeYadea = nil }
@@ -298,7 +347,13 @@ final class MotorcycleOutput {
                     lock.withLock {
                         if activeYadea === conn { activeYadea = nil }
                     }
-                    conn.close(sendStop: false)
+                    let isHardClosed: Bool
+                    if case TailingError.closed? = (error as? TailingError) {
+                        isHardClosed = true
+                    } else {
+                        isHardClosed = false
+                    }
+                    conn.close(sendStop: !isHardClosed, sendNavEnd: false)
                     guard active else { break }
                     guard yadeaAutoReconnect else {
                         onLog("\(profile.title)输出失败：\(error.localizedDescription)")
@@ -306,12 +361,16 @@ final class MotorcycleOutput {
                         break
                     }
                     reconnectAttempt += 1
-                    let backoffSeconds = [1, 2, 3, 5][min(reconnectAttempt - 1, 3)]
-                    onLog("雅迪连接中断（\(error.localizedDescription)），\(backoffSeconds) 秒后自动重连（第 \(reconnectAttempt) 次）")
-                    report("雅迪连接中断，\(backoffSeconds)s 后自动重连（第 \(reconnectAttempt) 次）…")
-                    let deadline = ProcessInfo.processInfo.systemUptime + Double(backoffSeconds)
+                    let backoffTable: [Double] = [0.5, 1.0, 1.5, 2.0, 3.0]
+                    let backoffSeconds = backoffTable[min(reconnectAttempt - 1, backoffTable.count - 1)]
+                    let backoffLabel = backoffSeconds.truncatingRemainder(dividingBy: 1) == 0
+                        ? String(Int(backoffSeconds))
+                        : String(format: "%.1f", backoffSeconds)
+                    onLog("雅迪连接中断（\(error.localizedDescription)），\(backoffLabel) 秒后自动重连（第 \(reconnectAttempt) 次）")
+                    report("雅迪连接中断，\(backoffLabel)s 后自动重连（第 \(reconnectAttempt) 次）…")
+                    let deadline = ProcessInfo.processInfo.systemUptime + backoffSeconds
                     while active && ProcessInfo.processInfo.systemUptime < deadline {
-                        Thread.sleep(forTimeInterval: 0.1)
+                        Thread.sleep(forTimeInterval: 0.05)
                     }
                 }
             }
@@ -331,7 +390,7 @@ final class MotorcycleOutput {
                     width,
                     height,
                     kCVPixelFormatType_32BGRA,
-                    [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary,
+                    nil,
                     &created
                 )
                 guard status == kCVReturnSuccess, let created else {
@@ -363,7 +422,13 @@ final class MotorcycleOutput {
             let outputImage = CIImage(cvPixelBuffer: targetBuffer)
             let qualities = yadeaQualityPreset.qualities
             let startIndex = min(congestionLevel, max(0, qualities.count - 1))
-            let budgetScale: Double = congestionLevel == 0 ? 1.0 : (congestionLevel == 1 ? 0.75 : 0.55)
+            let budgetScale: Double
+            switch congestionLevel {
+            case 0: budgetScale = 1.0
+            case 1: budgetScale = 0.75
+            case 2: budgetScale = 0.55
+            default: budgetScale = 0.40
+            }
             let targetLimit = min(YadeaProtocol.maximumJPEGBytes, Int(Double(yadeaQualityPreset.targetBytes) * budgetScale))
 
             var fallbackData: Data?
@@ -376,6 +441,15 @@ final class MotorcycleOutput {
                     if data.count <= targetLimit { return data }
                     if data.count <= YadeaProtocol.maximumJPEGBytes { fallbackData = data }
                 }
+            }
+            if congestionLevel >= 2,
+               let lowData = yadeaCompositor.jpegRepresentation(
+                   of: outputImage,
+                   colorSpace: rgb,
+                   options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.12]
+               ),
+               lowData.count <= YadeaProtocol.maximumJPEGBytes {
+                return lowData
             }
             return fallbackData
         }
@@ -436,7 +510,7 @@ final class MotorcycleOutput {
                     return (decoded, decodeError)
                 }
                 if let error { throw error }
-                if let image { latest = image }
+                if let image { latest = image; latestSequence &+= 1 }
             } catch {
                 decoder?.invalidate()
                 decoder = nil
@@ -532,6 +606,7 @@ final class MotorcycleOutput {
             encoder?.invalidate()
             encoder = nil
             latest = nil
+            latestSequence = 0
         }
     }
 }

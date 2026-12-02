@@ -310,9 +310,9 @@ enum YadeaQualityPreset: String, CaseIterable {
     /// 质量阶梯（从高到低尝试直到低于目标体积）。
     var qualities: [Double] {
         switch self {
-        case .smooth: return [0.45, 0.35, 0.25, 0.18]
-        case .balanced: return [0.55, 0.45, 0.35, 0.25, 0.18]
-        case .clear: return [0.65, 0.55, 0.45, 0.32, 0.22]
+        case .smooth: return [0.42, 0.32, 0.24, 0.16]
+        case .balanced: return [0.50, 0.40, 0.30, 0.22, 0.16]
+        case .clear: return [0.62, 0.50, 0.38, 0.26, 0.18]
         case .high: return [0.75, 0.60, 0.45, 0.30]
         }
     }
@@ -320,29 +320,29 @@ enum YadeaQualityPreset: String, CaseIterable {
     /// 单帧期望 JPEG 上限，越小分片越少、仪表丢包率越低。
     var targetBytes: Int {
         switch self {
-        case .smooth: return 55_000
-        case .balanced: return 85_000
-        case .clear: return 130_000
-        case .high: return 200_000
+        case .smooth: return 42_000
+        case .balanced: return 65_000
+        case .clear: return 100_000
+        case .high: return 160_000
         }
     }
 
     /// 每连续发送多少个 UDP 分片插入一次微间隔（微秒），避免洪泛打满仪表接收缓冲。
     var pacingBatch: Int {
         switch self {
-        case .smooth: return 6
-        case .balanced: return 8
-        case .clear: return 8
-        case .high: return 10
+        case .smooth: return 3
+        case .balanced: return 4
+        case .clear: return 4
+        case .high: return 5
         }
     }
 
     var pacingDelayMicros: UInt32 {
         switch self {
-        case .smooth: return 250
-        case .balanced: return 200
-        case .clear: return 150
-        case .high: return 100
+        case .smooth: return 600
+        case .balanced: return 500
+        case .clear: return 400
+        case .high: return 300
         }
     }
 
