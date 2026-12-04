@@ -46,7 +46,6 @@ struct ReceiverConfiguration {
     var motorcycleBluetoothID: UUID?
     var yadeaScalePercent: Double = 100
     var yadeaVerticalPercent: Double = 0
-    var yadeaKeyMap: [String: String] = [:]
     var yadeaFPSPreset: YadeaFPSPreset = .auto
     var yadeaQualityPreset: YadeaQualityPreset = .balanced
     var yadeaAutoReconnect = true

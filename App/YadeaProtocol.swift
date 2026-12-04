@@ -22,7 +22,6 @@ enum YadeaProtocol {
         case navEnd = 0x11     // 结束导航（CarWithin 1.0.5 的雅迪版在停投前会先发这条）
         case frame = 0x12      // UDP 画面分片
         case stop = 0x13       // 停止投屏
-        case key = 0x1A        // 仪表上行：车把按键原始字节，例如 1A 01 00
         case time = 0x1F       // 校时 / 心跳，每秒一次
         case started = 0x20    // 仪表回报画布参数
         case stopped = 0x23    // 停止确认
@@ -74,11 +73,6 @@ enum YadeaProtocol {
     static func hexByte(_ value: Int) -> String {
         let text = String(max(0, value), radix: 16, uppercase: true)
         return text.count >= 2 ? text : String(repeating: "0", count: 2 - text.count) + text
-    }
-
-    /// 上行令牌，和 1.0.5 版日志里的写法一致：命令字 + 载荷，每个字节两位大写十六进制。
-    static func token(command: UInt8, payload: Data) -> String {
-        ([command] + [UInt8](payload)).map { String(format: "%02X", $0) }.joined(separator: " ")
     }
 
     static func timePayload(now: Date = Date()) -> Data {

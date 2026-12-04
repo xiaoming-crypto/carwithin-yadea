@@ -246,11 +246,9 @@ final class NativeReceiver {
                         eryaVideoPort: configuration.eryaVideoPort, eryaControlPort: configuration.eryaControlPort,
                         yadeaScale: configuration.yadeaScalePercent / 100,
                         yadeaVertical: configuration.yadeaVerticalPercent / 100,
-                        yadeaKeyMap: YadeaKeyMap(raw: configuration.yadeaKeyMap),
                         yadeaFPSPreset: configuration.yadeaFPSPreset,
                         yadeaQualityPreset: configuration.yadeaQualityPreset,
                         yadeaAutoReconnect: configuration.yadeaAutoReconnect,
-                        onControl: { [weak self] in self?.press($0) },
                         onState: state, onLog: log, requestKeyframe: keyframe)
                 }
             }

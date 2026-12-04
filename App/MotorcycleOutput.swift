@@ -16,19 +16,17 @@ final class MotorcycleOutput {
     func start(localAddress: String, targetAddress: String, device: UUID?, profile: MotorcycleProfile,
                eryaVideoPort: UInt16 = 11111, eryaControlPort: UInt16 = 11113,
                yadeaScale: Double = 1, yadeaVertical: Double = 0,
-               yadeaKeyMap: YadeaKeyMap = YadeaKeyMap(),
                yadeaFPSPreset: YadeaFPSPreset = .auto,
                yadeaQualityPreset: YadeaQualityPreset = .balanced,
                yadeaAutoReconnect: Bool = true,
-               onControl: @escaping (CarPlayControl) -> Void = { _ in },
                onState: @escaping (String) -> Void, onLog: @escaping (String) -> Void,
                requestKeyframe: @escaping () -> Void) {
         stop()
         let next = Session(queue: queue, localAddress: localAddress, targetAddress: targetAddress,
                            device: device, profile: profile, eryaVideoPort: eryaVideoPort, eryaControlPort: eryaControlPort,
-                           yadeaScale: yadeaScale, yadeaVertical: yadeaVertical, yadeaKeyMap: yadeaKeyMap,
+                           yadeaScale: yadeaScale, yadeaVertical: yadeaVertical,
                            yadeaFPSPreset: yadeaFPSPreset, yadeaQualityPreset: yadeaQualityPreset,
-                           yadeaAutoReconnect: yadeaAutoReconnect, onControl: onControl,
+                           yadeaAutoReconnect: yadeaAutoReconnect,
                            onState: onState, onLog: onLog, requestKeyframe: requestKeyframe)
         session = next
         next.start()
@@ -74,11 +72,9 @@ final class MotorcycleOutput {
         private var activeYadea: YadeaConnection?
         private let yadeaScale: Double
         private let yadeaVertical: Double
-        private let yadeaKeyMap: YadeaKeyMap
         private let yadeaFPSPreset: YadeaFPSPreset
         private let yadeaQualityPreset: YadeaQualityPreset
         private let yadeaAutoReconnect: Bool
-        private let onControl: (CarPlayControl) -> Void
         private let localAddress: String
         private let targetAddress: String
         private let device: UUID?
@@ -100,9 +96,9 @@ final class MotorcycleOutput {
 
         init(queue: DispatchQueue, localAddress: String, targetAddress: String, device: UUID?,
              profile: MotorcycleProfile, eryaVideoPort: UInt16, eryaControlPort: UInt16,
-             yadeaScale: Double, yadeaVertical: Double, yadeaKeyMap: YadeaKeyMap,
+             yadeaScale: Double, yadeaVertical: Double,
              yadeaFPSPreset: YadeaFPSPreset, yadeaQualityPreset: YadeaQualityPreset,
-             yadeaAutoReconnect: Bool, onControl: @escaping (CarPlayControl) -> Void,
+             yadeaAutoReconnect: Bool,
              onState: @escaping (String) -> Void, onLog: @escaping (String) -> Void,
              requestKeyframe: @escaping () -> Void) {
             self.queue = queue
@@ -114,11 +110,9 @@ final class MotorcycleOutput {
             self.encodeHeight = profile.height
             self.yadeaScale = yadeaScale
             self.yadeaVertical = yadeaVertical
-            self.yadeaKeyMap = yadeaKeyMap
             self.yadeaFPSPreset = yadeaFPSPreset
             self.yadeaQualityPreset = yadeaQualityPreset
             self.yadeaAutoReconnect = yadeaAutoReconnect
-            self.onControl = onControl
             self.localAddress = localAddress; self.targetAddress = targetAddress; self.device = device
             self.yunmo = profile.transport == .yunmo ? YunmoConnection(kove625X: profile == .kove625X, log: onLog) : nil
             self.thinker = profile.transport == .thinkerRide ? ThinkerRideConnection(profile: profile, log: onLog) : nil
@@ -304,11 +298,7 @@ final class MotorcycleOutput {
                     onLog("雅迪：检测到已连上雅迪 Wi-Fi（\(effectiveLocal)），自动连接仪表")
                 }
 
-                let conn = YadeaConnection(
-                    keyMap: yadeaKeyMap,
-                    onKey: { [onControl] action in onControl(action.control) },
-                    log: onLog
-                )
+                let conn = YadeaConnection(log: onLog)
                 lock.withLock { activeYadea = conn }
                 do {
                     let canvas = try conn.start(local: effectiveLocal, target: effectiveTarget)

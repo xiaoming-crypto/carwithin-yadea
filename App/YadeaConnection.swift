@@ -4,7 +4,7 @@ import Foundation
 /// 雅迪（Yadea）仪表投屏通道。
 ///
 /// 控制面：TCP 8888，报文以 "YD<"（或仪表回包 "YDL"）开头，命令字节区分握手/启动/停止/校时，
-/// 仪表还会从这条连接上行车把按键（0x1A）和状态、帧率应答；
+/// 仪表还会从这条连接上行状态、画布参数与停止应答；
 /// 画面面：UDP 8889，一帧 JPEG 切成 ≤1434 字节的分片，每片带 20 字节头再套一层 "YD<" 报文。
 /// 协议字段逐条取自官方「投屏·壁纸·皮肤」App，见 docs/YADEA-PROTOCOL.md。
 final class YadeaConnection: @unchecked Sendable {
@@ -23,14 +23,9 @@ final class YadeaConnection: @unchecked Sendable {
     private var consecutiveHeartbeatFailures = 0
     private var heartbeat: DispatchSourceTimer?
     private var packetBuffer: [UInt8] = []
-    private let keyMap: YadeaKeyMap
-    private let onKey: (YadeaKeyAction) -> Void
     private let log: (String) -> Void
 
-    init(keyMap: YadeaKeyMap = YadeaKeyMap(), onKey: @escaping (YadeaKeyAction) -> Void = { _ in },
-         log: @escaping (String) -> Void) {
-        self.keyMap = keyMap
-        self.onKey = onKey
+    init(log: @escaping (String) -> Void) {
         self.log = log
         self.packetBuffer.reserveCapacity(1500)
     }
@@ -83,10 +78,6 @@ final class YadeaConnection: @unchecked Sendable {
             startHeartbeat(socket)
             startReader(socket)
             log("雅迪：画布 \(canvas.width)×\(canvas.height)，格式=\(canvas.format)，能力=0x\(YadeaProtocol.hexByte(canvas.capability))，仪表最大 FPS=\(canvas.maxFPS)")
-            let currentMap = YadeaKeyMap.load()
-            if keyMap.isEmpty && currentMap.isEmpty {
-                log("雅迪：按一下车把按键，这里会打出行令串，把它填进「仪表按键」里对应动作即可")
-            }
             return canvas
         } catch {
             close(sendStop: false)
@@ -245,7 +236,7 @@ final class YadeaConnection: @unchecked Sendable {
         throw TailingError.timeout("雅迪 0x20 画布参数超时")
     }
 
-    /// 握手之后控制通道也不能停读：车把按键、状态、帧率应答都从这条连接上来。
+    /// 握手之后控制通道也不能停读：状态与帧率应答都从这条连接上来。
     private func startReader(_ socket: TailingSocket) {
         let thread = Thread { [weak self] in
             guard let self else { return }
@@ -276,18 +267,6 @@ final class YadeaConnection: @unchecked Sendable {
         if command == YadeaProtocol.Command.started.rawValue {
             let canvas = YadeaProtocol.canvas(payload)
             log("雅迪：仪表回报画布 \(canvas.width)×\(canvas.height)，能力=0x\(YadeaProtocol.hexByte(canvas.capability))，最大 FPS=\(canvas.maxFPS)")
-            return
-        }
-        if command == YadeaProtocol.Command.key.rawValue {
-            let token = YadeaProtocol.token(command: command, payload: payload)
-            let liveMap = YadeaKeyMap.load()
-            let activeMap = liveMap.isEmpty ? keyMap : liveMap
-            if let action = activeMap.action(forToken: token) {
-                log("雅迪：车把按键 \(token) → \(action.title)")
-                onKey(action)
-            } else {
-                log("雅迪：仪表上行 \(token)（未映射：把这串填进「仪表按键」里对应动作即可）")
-            }
             return
         }
         if command == YadeaProtocol.Command.stopped.rawValue {

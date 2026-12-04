@@ -10,9 +10,7 @@ swiftc -swift-version 5 \
   "$root/App/TailingProtocol.swift" \
   "$root/App/TailingDisplayProfile.swift" \
   "$root/App/Zeeho62MediaSize.swift" \
-  "$root/App/CarPlayControls.swift" \
   "$root/App/YadeaProtocol.swift" \
-  "$root/App/YadeaKeyMap.swift" \
   "$root/App/YadeaConnection.swift" \
   "$root/Tools/YadeaProtocolSmoke.swift" \
   -o "$stage/yadea-test"

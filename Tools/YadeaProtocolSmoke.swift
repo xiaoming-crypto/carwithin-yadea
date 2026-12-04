@@ -18,10 +18,9 @@ struct YadeaProtocolSmoke {
         try testDatagramAndBufferReuse()
         try testCanvasParsing()
         try testPresets()
-        try testKeyMap()
         try testGatewayAndSubnetProbe()
         try testLoopbackHandshakeAndYDLVariant()
-        print("PASS yadea: framing, magic variants (YD</YDL), CRC16, datagram buffer reuse, presets, keymap, subnet probe, loopback handshake")
+        print("PASS yadea: framing, magic variants (YD</YDL), CRC16, datagram buffer reuse, presets, subnet probe, loopback handshake")
     }
 
     static func testFrameAndChecksum() throws {
@@ -75,16 +74,6 @@ struct YadeaProtocolSmoke {
         try expect(YadeaFPSPreset.fps6.resolvedFPS(dashboardMaxFPS: 15) == 6, "explicit 6 FPS")
         try expect(YadeaQualityPreset.smooth.targetBytes < YadeaQualityPreset.balanced.targetBytes, "quality target ordering")
         try expect(YadeaQualityPreset.balanced.targetBytes <= YadeaProtocol.maximumJPEGBytes, "quality limit within protocol max")
-    }
-
-    static func testKeyMap() throws {
-        let map = YadeaKeyMap(raw: [
-            YadeaKeyAction.up.rawValue: "1a 01",
-            YadeaKeyAction.back.rawValue: "1A05FF"
-        ])
-        try expect(map.action(forToken: "1A 01 00") == .up, "prefix hex matching")
-        try expect(map.action(forToken: "1A 05 FF") == .back, "exact hex matching")
-        try expect(map.action(forToken: "1A 99 00") == nil, "unmapped token returns nil")
     }
 
     static func testGatewayAndSubnetProbe() throws {

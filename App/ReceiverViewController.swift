@@ -215,8 +215,6 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let yadeaScaleValue = UILabel()
     private let yadeaVerticalSlider = UISlider()
     private let yadeaVerticalValue = UILabel()
-    private let yadeaKeyFields: [UITextField] = YadeaKeyAction.allCases.map { _ in UITextField() }
-    private let yadeaKeyHint = UILabel()
     private var selectedYadeaFPSPreset: YadeaFPSPreset {
         let index = max(0, min(YadeaFPSPreset.allCases.count - 1, yadeaFPSControl.selectedSegmentIndex))
         return YadeaFPSPreset.allCases[index]
@@ -1603,11 +1601,6 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 config.yadeaFPSPreset = selectedYadeaFPSPreset
                 config.yadeaQualityPreset = selectedYadeaQualityPreset
                 config.yadeaAutoReconnect = yadeaAutoReconnectSwitch.isOn
-                var tokens: [String: String] = [:]
-                for (index, action) in YadeaKeyAction.allCases.enumerated() {
-                    tokens[action.rawValue] = yadeaKeyFields[index].text ?? ""
-                }
-                config.yadeaKeyMap = tokens
             }
         }
         if let profile = cfmotoProfile {
@@ -2834,14 +2827,6 @@ extension ReceiverViewController {
         yadeaVerticalSlider.minimumValue = -0.4
         yadeaVerticalSlider.maximumValue = 0.4
         yadeaVerticalSlider.addTarget(self, action: #selector(yadeaSettingsChanged), for: .valueChanged)
-        for field in yadeaKeyFields {
-            field.keyboardType = .asciiCapable
-            field.autocapitalizationType = .allCharacters
-            field.autocorrectionType = .no
-            field.spellCheckingType = .no
-            field.addTarget(self, action: #selector(yadeaSettingsChanged), for: .editingDidEnd)
-        }
-        yadeaKeyHint.text = CWL("投屏时按一下车把按键，日志里会出现「仪表上行 1A 01 00」这样的十六进制串，把它填进上面「仪表按键」对应动作，改完立即生效。")
         loadMotorcycleAddress()
         loadYadeaSettings()
         cfmotoAddressField.text = defaults.string(forKey: "cfmotoAddress") ?? "192.168.0.1"
@@ -2888,7 +2873,7 @@ extension ReceiverViewController {
         }
         nameField.addTarget(self, action: #selector(receiverNameChanged), for: .editingDidEnd)
         channelField.keyboardType = .numberPad
-        ([nameField, ipField, ssidField, passwordField, channelField, carLifeAddressField, tailingAddressField, zxmotoAddressField, zxmotoPortField, ninebotAddressField, ninebot43AddressField, zeehoAddressField, zeehoSEPlusAddressField, qjZeehoAddressField, cfmotoAddressField, motorcycleAddressField, eryaVideoPortField, eryaControlPortField, videoOutputPortField, secureVideoOutputPortField, httpsDomainField, httpsTokenField] + yadeaKeyFields).forEach {
+        [nameField, ipField, ssidField, passwordField, channelField, carLifeAddressField, tailingAddressField, zxmotoAddressField, zxmotoPortField, ninebotAddressField, ninebot43AddressField, zeehoAddressField, zeehoSEPlusAddressField, qjZeehoAddressField, cfmotoAddressField, motorcycleAddressField, eryaVideoPortField, eryaControlPortField, videoOutputPortField, secureVideoOutputPortField, httpsDomainField, httpsTokenField].forEach {
             $0.returnKeyType = .done
             $0.addTarget($0, action: #selector(UIResponder.resignFirstResponder), for: .editingDidEndOnExit)
             if $0.inputAccessoryView == nil {
@@ -2970,9 +2955,6 @@ extension ReceiverViewController {
         yadeaAutoReconnectSwitch.isOn = defaults.object(forKey: "yadeaAutoReconnect") as? Bool ?? true
         yadeaScaleSlider.value = Float((defaults.object(forKey: "yadeaScalePercent") as? Double ?? 100) / 100)
         yadeaVerticalSlider.value = Float((defaults.object(forKey: "yadeaVerticalPercent") as? Double ?? 0) / 100)
-        for (index, action) in YadeaKeyAction.allCases.enumerated() {
-            yadeaKeyFields[index].text = defaults.string(forKey: action.storageKey) ?? ""
-        }
         refreshYadeaValueLabels()
     }
     private func refreshYadeaValueLabels() {
@@ -2986,9 +2968,6 @@ extension ReceiverViewController {
         defaults.set(yadeaAutoReconnectSwitch.isOn, forKey: "yadeaAutoReconnect")
         defaults.set(Double(yadeaScaleSlider.value) * 100, forKey: "yadeaScalePercent")
         defaults.set(Double(yadeaVerticalSlider.value) * 100, forKey: "yadeaVerticalPercent")
-        for (index, action) in YadeaKeyAction.allCases.enumerated() {
-            defaults.set(yadeaKeyFields[index].text ?? "", forKey: action.storageKey)
-        }
         refreshYadeaValueLabels()
     }
     private var offersInstrumentQRImport: Bool {
@@ -4009,10 +3988,6 @@ extension ReceiverViewController {
                 rows.append(.control(CWL("断线自动重连"), icon: ("arrow.triangle.2.circlepath", .systemBlue), yadeaAutoReconnectSwitch))
                 rows.append(.slider(CWL("画面缩放"), yadeaScaleSlider, value: yadeaScaleValue))
                 rows.append(.slider(CWL("上下位置"), yadeaVerticalSlider, value: yadeaVerticalValue))
-                for (index, action) in YadeaKeyAction.allCases.enumerated() {
-                    rows.append(.field(action.title, yadeaKeyFields[index], placeholder: "1A 01 00"))
-                }
-                rows.append(.note(yadeaKeyHint))
             }
             rows += instrumentQRRows()
             if profile.transport == .thinkerRide {
