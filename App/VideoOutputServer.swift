@@ -99,6 +99,9 @@ final class VideoOutputServer {
     /// Source id (one per viewer) and every finger it holds, normalized; empty releases them.
     var onTouches: ((String, [TouchPoint]) -> Void)?
     var onControl: ((CarPlayControl) -> Void)?
+    private var lastPictureUs: UInt64?
+    private var reportedStaleBrowserSource = false
+    var onStaleBrowserSource: (() -> Void)?
     var onKeyframeRequest: ((String) -> Void)?
     /// The primary page's screen changed or the primary page disconnected.
     var onDisplay: ((BrowserDisplay?, UUID?) -> Void)?
@@ -516,6 +519,8 @@ final class VideoOutputServer {
             if let format { onLog?(CWL("浏览器视频格式：{1}（{2}）", [String(describing: format.codecString), String(describing: parameters.summary)])) }
         }
         guard !picture.isEmpty else { return }
+        reportedStaleBrowserSource = false
+        lastPictureUs = Self.nowUs()
         let sample: Data
         do { sample = try AnnexB.lengthPrefixed(picture) }
         catch { onLog?(CWL("视频帧转换失败：{1}", [String(describing: error.localizedDescription)])); return }
@@ -548,9 +553,15 @@ final class VideoOutputServer {
         gop.append(frame); gopBytes += size
     }
 
+    private var hasFreshBrowserGOP: Bool {
+        guard gop.count <= maximumReplayFrames, let first = gop.first, let last = gop.last else { return false }
+        return last.arrivalUs - first.arrivalUs <= 750_000 && Self.nowUs() - last.arrivalUs <= 1_500_000
+    }
+
     private func replayGOP(to client: Client) {
         guard client.waitingForIDR else { return }
-        if !gop.isEmpty, gop.count <= maximumReplayFrames {
+        if !gop.isEmpty, gop.count <= maximumReplayFrames,
+           client.mode == .raw || hasFreshBrowserGOP {
             for item in gop { deliver(item, to: client) }
             return
         }
@@ -560,7 +571,16 @@ final class VideoOutputServer {
         queue.asyncAfter(deadline: .now() + 2.5) { [weak self, weak client] in
             // Fallback if the iPhone ignores forceKeyFrame: start from the cached GOP anyway.
             guard let self, let client, self.generation == run, self.clients[client.id] != nil,
-                  client.waitingForIDR, !self.gop.isEmpty else { return }
+                  client.waitingForIDR else { return }
+            if client.mode == .webSocket && !self.hasFreshBrowserGOP {
+                if let last = self.lastPictureUs, Self.nowUs() - last >= 5_000_000,
+                   !self.reportedStaleBrowserSource {
+                    self.reportedStaleBrowserSource = true
+                    self.onStaleBrowserSource?()
+                }
+                return
+            }
+            guard !self.gop.isEmpty else { return }
             self.onLog?(CWL("{1} 未等到新关键帧，改用缓存画面（{2} 帧）", [String(describing: client.peer), String(describing: self.gop.count)]))
             for item in self.gop { self.deliver(item, to: client) }
         }
@@ -740,6 +760,8 @@ final class VideoOutputServer {
     #endif
 
     private func stopOnQueue() {
+        lastPictureUs = nil
+        reportedStaleBrowserSource = false
         hlsKeyframeTimer?.cancel(); hlsKeyframeTimer = nil
         generation = UUID(); listener?.cancel(); listener = nil
         secureListener?.cancel(); secureListener = nil; securePort = nil

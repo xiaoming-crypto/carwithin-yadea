@@ -24,14 +24,14 @@ private final class InstrumentPort {
     let port: UInt16
     private var sender = sockaddr_in()
 
-    init(port: UInt16 = 0) throws {
+    init(port: UInt16 = 0, addressIP: String = "127.0.0.1") throws {
         let fd = socket(AF_INET, SOCK_DGRAM, 0)
         guard fd >= 0 else { throw Failure("socket: \(errno)") }
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         address.sin_port = port.bigEndian
-        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        address.sin_addr.s_addr = inet_addr(addressIP)
         var length = socklen_t(address.sin_len)
         let result = withUnsafeMutablePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { pointer in
@@ -81,9 +81,19 @@ private final class InstrumentPort {
     }
 }
 
+private final class SimulatedWiFiAddress {
+    private let lock = NSLock()
+    private var address: String?
+
+    var current: String? {
+        get { lock.withLock { address } }
+        set { lock.withLock { address = newValue } }
+    }
+}
+
 @main
 struct Ninebot43Smoke {
-    private static func verifyColorBars(in jpeg: Data) throws {
+    private static func verifyColorBars(in jpeg: Data, mirrored: Bool = false) throws {
         guard let source = CGImageSourceCreateWithData(jpeg as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw Failure("Color-bar JPEG decode failed") }
         try require(image.width == 480 && image.height == 272, "Incorrect color-bar size")
@@ -99,7 +109,8 @@ struct Ninebot43Smoke {
             context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
             let expected = [[255,255,255], [255,255,0], [0,255,255], [0,255,0], [255,0,255], [255,0,0], [0,0,255], [0,0,0]]
             for (bar, rgb) in expected.enumerated() {
-                let x = (2 * bar + 1) * image.width / (expected.count * 2)
+                let position = mirrored ? expected.count - 1 - bar : bar
+                let x = (2 * position + 1) * image.width / (expected.count * 2)
                 for y in [image.height / 4, image.height / 2, 3 * image.height / 4] {
                     let offset = y * rowBytes + x * 4
                     for channel in 0..<3 {
@@ -130,6 +141,106 @@ struct Ninebot43Smoke {
         return response
     }
 
+    private static func testAutoStart(localAddress: String) throws {
+        let instrument = try InstrumentPort(port: NinebotH264Packetizer.controlPort)
+        for mode in [NinebotOutput.Mode.fourThreeInch, .fiveInch, .sevenInch] {
+            for matchesCounter in [false, true] {
+                DispatchQueue.global().async {
+                    guard let probe = try? instrument.receive(), probe.count >= 16 else { return }
+                    var response = acknowledgement(for: probe)
+                    if mode == .sevenInch {
+                        response[3] = 5
+                        response.append(contentsOf: [1, 0, 0, 0])
+                    }
+                    if !matchesCounter { response[12] ^= 1 }
+                    try? instrument.reply(response)
+                }
+                let verified = NinebotOutput.verifyInstrument(localIP: localAddress, targetIP: "127.0.0.1", mode: mode)
+                try require(verified == matchesCounter, "Unexpected instrument verification for \(mode)")
+            }
+        }
+        print("PASS: Ninebot auto-start requires a matching control reply for each screen size")
+    }
+
+    private static func testBusyPort(localAddress: String) throws {
+        let instrument = try InstrumentPort(port: NinebotH264Packetizer.controlPort)
+        let retry = DispatchSemaphore(value: 0)
+        let output = NinebotOutput()
+        defer { output.stop() }
+
+        do {
+            let blocker = try InstrumentPort(port: NinebotH264Packetizer.videoPort, addressIP: localAddress)
+            output.start(localAddress: localAddress, targetAddress: "127.0.0.1", mode: .fiveInch,
+                         onState: { _ in }, onLog: { if $0.contains("errno 48") { retry.signal() } }, requestKeyframe: {},
+                         currentWiFiAddress: { localAddress })
+            try withExtendedLifetime(blocker) {
+                try require(retry.wait(timeout: .now() + 2) == .success, "Expected a 5-inch busy-port retry")
+            }
+        }
+
+        let heartbeat = try instrument.receive(timeoutMilliseconds: 3_000)
+        try require(heartbeat == NinebotH264Packetizer.heartbeat(counter: 1), "No heartbeat after 5-inch UDP port release")
+        print("PASS: 5-inch output retries and binds successfully after UDP 5012 is released")
+    }
+
+    private static func testReconnect(localAddress: String) throws {
+        let instrument = try InstrumentPort(port: NinebotH264Packetizer.controlPort)
+        let output = NinebotOutput()
+        defer { output.stop() }
+        let navigationRequested = DispatchSemaphore(value: 0)
+        let transportRecovered = DispatchSemaphore(value: 0)
+
+        output.start(localAddress: localAddress, targetAddress: "127.0.0.1", mode: .fourThreeInch,
+                     onState: { _ in }, onLog: { _ in }, requestKeyframe: {},
+                     currentWiFiAddress: { localAddress }, waitsForNavigationAfterLoss: true,
+                     requestNavigation: { navigationRequested.signal() },
+                     onTransportRecovered: { _ in transportRecovered.signal() })
+        let first = try instrument.receive()
+        try instrument.reply(acknowledgement(for: first))
+        // Drain heartbeats until the four-second deadline, then check that
+        // the sender remains paused until the second navigation confirmation.
+        let deadline = ProcessInfo.processInfo.systemUptime + 5
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            if try instrument.hasDatagram(timeoutMilliseconds: 100) { _ = try instrument.receive() }
+        }
+        let restartedEarly = try instrument.hasDatagram(timeoutMilliseconds: 600)
+        try require(!restartedEarly, "4.3-inch UDP resumed without a BLE confirmation")
+        try require(navigationRequested.wait(timeout: .now() + 2) == .success,
+                    "4.3-inch UDP recovery did not request a BLE navigation confirmation")
+        output.navigationConfirmed()
+        let resumed = try instrument.receive(timeoutMilliseconds: 2_500)
+        try require(resumed == NinebotJPEGPacketizer.heartbeat(counter: 0),
+                    "4.3-inch UDP did not resume its heartbeat after BLE confirmation")
+        try instrument.reply(acknowledgement(for: resumed))
+        try require(transportRecovered.wait(timeout: .now() + 1) == .success,
+                    "4.3-inch RTCP did not notify video-source recovery")
+
+        let wifi = SimulatedWiFiAddress()
+        wifi.current = localAddress
+        output.start(localAddress: "192.0.2.1", targetAddress: "127.0.0.1", mode: .fiveInch,
+                     onState: { _ in }, onLog: { _ in }, requestKeyframe: {},
+                     currentWiFiAddress: { wifi.current }, onTransportRecovered: { _ in transportRecovered.signal() })
+        let expected = NinebotH264Packetizer.heartbeat(counter: 1)
+        let firstAfterSwitch = try instrument.receive(timeoutMilliseconds: 2_500)
+        let recovered = firstAfterSwitch == expected ? firstAfterSwitch : try instrument.receive(timeoutMilliseconds: 2_500)
+        try require(recovered == expected,
+                    "5-inch UDP did not bind to the replacement Wi-Fi address")
+        try instrument.reply(acknowledgement(for: recovered))
+        try require(transportRecovered.wait(timeout: .now() + 1) == .success,
+                    "5-inch RTCP did not notify video-source recovery")
+        wifi.current = nil
+        let sentWhileDisconnected = try instrument.hasDatagram(timeoutMilliseconds: 1_800)
+        try require(!sentWhileDisconnected, "5-inch kept sending over its stale Wi-Fi address")
+        wifi.current = localAddress
+        let afterReconnect = try instrument.receive(timeoutMilliseconds: 4_000)
+        try require(afterReconnect == NinebotH264Packetizer.heartbeat(counter: 2),
+                    "5-inch did not resume after rejoining Wi-Fi with the same address")
+        try instrument.reply(acknowledgement(for: afterReconnect))
+        try require(transportRecovered.wait(timeout: .now() + 1) == .success,
+                    "5-inch RTCP did not notify video-source recovery after rejoin")
+        print("PASS: 4.3-inch waits for BLE; 5-inch rebinds after address loss and reconnects on the same address")
+    }
+
     private static func testCarPlayVideo(localAddress: String) throws {
         let width = 960, height = 544
         var pixels: CVPixelBuffer?
@@ -145,7 +256,8 @@ struct Ninebot43Smoke {
             let rect = CGRect(x: index * stripeWidth, y: 0, width: stripeWidth, height: height)
             image = CIImage(color: color).cropped(to: rect).composited(over: image)
         }
-        CIContext().render(image, to: pixels, bounds: image.extent, colorSpace: CGColorSpaceCreateDeviceRGB())
+        let context = CIContext()
+        context.render(image, to: pixels, bounds: image.extent, colorSpace: CGColorSpaceCreateDeviceRGB())
         let lock = NSLock()
         var encoded: Result<H264EncodedFrame, Error>?
         let encoder = try H264Encoder(width: width, height: height, fps: 10, bitrate: 1_500_000) { frame in
@@ -156,6 +268,13 @@ struct Ninebot43Smoke {
         encoder.complete()
         guard let frame = try lock.withLock({ encoded })?.get(), frame.isKeyframe else {
             throw Failure("Missing encoded test keyframe")
+        }
+        context.render(image.oriented(.upMirrored), to: pixels, bounds: image.extent, colorSpace: CGColorSpaceCreateDeviceRGB())
+        lock.withLock { encoded = nil }
+        try encoder.encode(pixels, presentationTime: CMTime(value: 1, timescale: 10), forceKeyframe: true)
+        encoder.complete()
+        guard let mirrored = try lock.withLock({ encoded })?.get(), mirrored.isKeyframe else {
+            throw Failure("Missing mirrored test keyframe")
         }
         let video = try InstrumentPort(port: NinebotH264Packetizer.videoPort)
         let control = try InstrumentPort(port: NinebotH264Packetizer.controlPort)
@@ -173,12 +292,34 @@ struct Ninebot43Smoke {
 
         try control.reply(acknowledgement(for: heartbeat))
         try verifyColorBars(in: receiveJPEG(from: video))
+        // Sparse map updates arrive out of phase with the heartbeat timer. Time
+        // a complete local JPEG after the previous frame's 100 ms budget expires.
+        var deliveryTimes: [Double] = []
+        for i in 0..<16 {
+            usleep(UInt32(112_000 + (i % 5) * 3_000))
+            while try control.hasDatagram(timeoutMilliseconds: 0) {
+                try control.reply(acknowledgement(for: control.receive()))
+            }
+            let start = ProcessInfo.processInfo.systemUptime
+            output.append(frame.data, codec: .h264, keyframe: true)
+            _ = try receiveJPEG(from: video)
+            deliveryTimes.append((ProcessInfo.processInfo.systemUptime - start) * 1_000)
+        }
+        let times = deliveryTimes.sorted()
+        print(String(format: "4.3-inch local H.264 input to complete JPEG: median %.1f ms (%d updates)",
+                     (times[7] + times[8]) / 2, times.count))
+        for update in [frame, frame, mirrored] {
+            output.append(update.data, codec: .h264, keyframe: true)
+        }
+        try verifyColorBars(in: receiveJPEG(from: video), mirrored: true)
+        let duplicateJPEG = try video.hasDatagram(timeoutMilliseconds: 25)
+        try require(!duplicateJPEG, "A burst of updates queued more than one JPEG")
         for _ in 0..<5 {
             let probe = try control.receive(timeoutMilliseconds: 2_000)
             try control.reply(acknowledgement(for: probe))
         }
         while try video.hasDatagram(timeoutMilliseconds: 0) { _ = try video.receive() }
-        try verifyColorBars(in: receiveJPEG(from: video))
+        try verifyColorBars(in: receiveJPEG(from: video), mirrored: true)
 
         let finalProbe = try control.receive(timeoutMilliseconds: 2_000)
         let duplicate = acknowledgement(for: finalProbe)
@@ -193,6 +334,7 @@ struct Ninebot43Smoke {
         while NinebotOutput.lastProjectionReport?.contains(lostContact) != true,
               ProcessInfo.processInfo.systemUptime < deadline { usleep(10_000) }
         try require(NinebotOutput.lastProjectionReport?.contains(lostContact) == true, "Missing timeout report")
+        try require(NinebotOutput.lastProjectionReport?.contains(" ms") == true, "Missing phone-side frame timing")
         while try video.hasDatagram(timeoutMilliseconds: 0) { _ = try video.receive() }
         let continuedSending = try video.hasDatagram(timeoutMilliseconds: 750)
         try require(!continuedSending, "Still sending video after the timeout")
@@ -261,7 +403,10 @@ struct Ninebot43Smoke {
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw Failure("JPEG decode failed") }
         try require(image.width == 480 && image.height == 272, "Incorrect dashboard resolution")
         if let localAddress = CommandLine.arguments.dropFirst().first, !localAddress.isEmpty {
+            try testAutoStart(localAddress: localAddress)
+            try testReconnect(localAddress: localAddress)
             try testCarPlayVideo(localAddress: localAddress)
+            try testBusyPort(localAddress: localAddress)
         } else {
             print("SKIP: production fixed-port session requires a second IPv4 address on this Mac")
         }

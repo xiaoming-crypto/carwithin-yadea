@@ -19,6 +19,24 @@ enum EryaProtocol {
     static func appendLE(_ value: UInt32, to data: inout Data) {
         for i in 0..<4 { data.append(UInt8(truncatingIfNeeded: value >> (8 * i))) }
     }
+    static func control(_ object: [String: Any]) throws -> Data {
+        let json = try JSONSerialization.data(withJSONObject: object)
+        let length = UInt32(json.count)
+        var data = Data([0x45, 0x59])
+        for shift in [24, 16, 8, 0] { data.append(UInt8(truncatingIfNeeded: length >> shift)) }
+        data.append(contentsOf: [0, 0, 0, 0])
+        data.append(json)
+        return data
+    }
+    static func h264(_ frame: Data, milliseconds: UInt32) throws -> Data {
+        guard !frame.isEmpty, frame.count <= maximumPayload - 4 else {
+            throw TailingError.protocolFailure("Erya H.264 帧长度异常")
+        }
+        var body = Data()
+        appendLE(milliseconds, to: &body)
+        body.append(frame)
+        return packet(7, payload: body)
+    }
     static func start(width: Int = 640, height: Int = 480) -> Data {
         let short = min(width, height), long = max(width, height)
         return packet(4, payload: Data([UInt8(truncatingIfNeeded: short), UInt8(truncatingIfNeeded: short >> 8),
@@ -29,8 +47,11 @@ enum EryaProtocol {
         var body = Data(); appendLE(milliseconds, to: &body); body.append(jpeg)
         return packet(7, payload: body)
     }
-    static func read(_ read: (Int) throws -> Data) throws -> Reply {
-        let prefix = [UInt8](try read(2))
+    static func read(allowIdleMarkers: Bool = false, _ read: (Int) throws -> Data) throws -> Reply {
+        var prefix = [UInt8](try read(2))
+        if allowIdleMarkers {
+            for _ in 0..<16 where prefix == [0xfe, 0xfe] { prefix = [UInt8](try read(2)) }
+        }
         if prefix == [0x4f, 0x4b] {
             let b = [UInt8](try read(11))
             func u16(_ i: Int) -> Int { Int(b[i]) | Int(b[i + 1]) << 8 }

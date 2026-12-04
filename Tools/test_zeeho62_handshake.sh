@@ -11,7 +11,10 @@ blocks=[]
 for name in ['connection','protocol','errors']:
  blocks.append(source.split('    // BEGIN ORIGINAL62 '+name+'\n',1)[1].split('    // END ORIGINAL62 '+name,1)[0])
 (stage/'LegacyConnection.swift').write_text('import Foundation\nenum Zeeho62Legacy {\n'+''.join(blocks)+'\n}\n')
-tests=(root/'Tools/TailingProtocolSmoke.swift').read_text();a=tests.index('    static func main()');b=tests.index('    private static func frames()',a)
+tests=(root/'Tools/TailingProtocolSmoke.swift').read_text()
+# Replace the PXC-only helpers and normal entry point with the standalone legacy test.
+a=tests.index('struct TailingTests {\n')+len('struct TailingTests {\n')
+b=tests.index('    private static func frames()',a)
 tests=tests[:a]+'''    static func main() throws {
         let identity = try TailingIdentity.generate()
         for height in [480, 488, 484] {
@@ -31,5 +34,6 @@ PY
 swiftc -swift-version 5 \
  "$root"/Sources/TDSCarKitCore/{Binary,VideoCodec,AnnexB,Localization}.swift \
  "$root"/App/Tailing*.swift "$root/App/Zeeho62MediaSize.swift" \
+ "$root/App/PxcConnection.swift" "$root/App/EasyConnDiscovery.swift" \
  "$stage/LegacyConnection.swift" "$stage/LegacyHandshakeSmoke.swift" -o "$stage/legacy-test"
 "$stage/legacy-test"

@@ -193,6 +193,8 @@ struct TailingTests {
         try dimensions()
         try pxcAutoStartProbeSmoke()
         try cfmotoNegotiationSmoke()
+        let stableIdentity = try TailingIdentity.generate()
+        try ns150gx25Session(identity: stableIdentity)
         try ns150laSession(delayedProbe: true)
         try cancelNS150LAWakeProbe()
         // The remote-video-close case initiates teardown on a worker. Run it last among fixed-port cases.
@@ -201,7 +203,6 @@ struct TailingTests {
         try frames()
         try identity()
         try socketCancellation()
-        let stableIdentity = try TailingIdentity.generate()
         try simulatedInstrument(identity: stableIdentity, idleControlFrames: 11)
         try simulatedInstrument(identity: stableIdentity)
         try simulatedInstrument(identity: stableIdentity, profile: .zeeho62)
@@ -215,7 +216,7 @@ struct TailingTests {
         }
         try rejectedInstrument()
         try cancelledHandshake()
-        print("PASS: 台铃拆包/合包、长度校验、RSA2048/type1、TCP取消、模拟仪表握手/逐帧拉取/保活/重启、错误型号拒绝、协商中停止")
+        print("PASS: 台铃拆包/合包、长度校验、RSA2048/type1、TCP取消、模拟仪表握手/逐帧拉取/保活/重启、错误型号拒绝、协商中停止、NS150GX(25款) PXC会话")
     }
 
     private static func frames() throws {

@@ -10,6 +10,8 @@ final class ChoiceMenu: UIControl {
     /// Groups reference the original flat indices, preserving callers and saved selections.
     var groups: [Group] = [] { didSet { refresh() } }
     private var items: [String]
+    private let wrapsTitle: Bool
+    private var accessoryWidthLimit: CGFloat = .greatestFiniteMagnitude
     private var disabledItems = Set<Int>()
     private let button = UIButton(type: .system)
     var selectedSegmentIndex: Int = 0 { didSet { refresh() } }
@@ -18,18 +20,21 @@ final class ChoiceMenu: UIControl {
     var numberOfSegments: Int { items.count }
     var selectedTitle: String { items.indices.contains(selectedSegmentIndex) ? items[selectedSegmentIndex] : "" }
 
-    init(items: [String]) {
+    init(items: [String], wrapsTitle: Bool = false) {
         self.items = items
+        self.wrapsTitle = wrapsTitle
         super.init(frame: .zero)
         var configuration = UIButton.Configuration.plain()
         configuration.image = UIImage(systemName: "chevron.up.chevron.down",
                                       withConfiguration: UIImage.SymbolConfiguration(textStyle: .footnote, scale: .small))
         configuration.imagePlacement = .trailing; configuration.imagePadding = 4
-        configuration.titleLineBreakMode = .byTruncatingTail
+        configuration.titleLineBreakMode = wrapsTitle ? .byWordWrapping : .byTruncatingTail
+        if wrapsTitle { configuration.titleAlignment = .trailing }
         configuration.baseForegroundColor = .secondaryLabel
         configuration.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 0)
         button.configuration = configuration
-        button.titleLabel?.numberOfLines = 1
+        button.titleLabel?.numberOfLines = wrapsTitle ? 2 : 1
+        if wrapsTitle { button.contentHorizontalAlignment = .trailing }
         button.showsMenuAsPrimaryAction = true
         button.translatesAutoresizingMaskIntoConstraints = false
         addSubview(button)
@@ -56,9 +61,23 @@ final class ChoiceMenu: UIControl {
         let insets = configuration.contentInsets
         let imageWidth = configuration.image.map { $0.size.width + configuration.imagePadding } ?? 0
         let width = ceil(titleWidth + insets.leading + insets.trailing + imageWidth + 2)
-        return CGSize(width: max(measured.width, width), height: measured.height)
+        let naturalWidth = max(measured.width, width)
+        guard wrapsTitle else { return CGSize(width: naturalWidth, height: measured.height) }
+        let lineCount: CGFloat = width > accessoryWidthLimit ? 2 : 1
+        let height = ceil(font.lineHeight * lineCount + insets.top + insets.bottom)
+        return CGSize(width: min(naturalWidth, accessoryWidthLimit), height: lineCount == 1 ? min(height, measured.height) : height)
     }
     override func sizeThatFits(_ size: CGSize) -> CGSize { intrinsicContentSize }
+
+    func fitAccessory(tableWidth: CGFloat, title: String, hasIcon: Bool) {
+        guard wrapsTitle, tableWidth > 0 else { return }
+        let font = UIFont.preferredFont(forTextStyle: .body)
+        let titleWidth = ceil((title as NSString).size(withAttributes: [.font: font]).width)
+        // Leave room for the grouped table insets, cell margins and the leading icon.
+        let reservedWidth = titleWidth + (hasIcon ? 42 : 0) + 114
+        accessoryWidthLimit = max(44, tableWidth - reservedWidth)
+        invalidateIntrinsicContentSize()
+    }
 
     private func refresh() {
         button.configuration?.title = selectedTitle
@@ -317,6 +336,7 @@ final class SettingsPageController: UITableViewController {
                 cell.accessoryType = .disclosureIndicator; cell.selectionStyle = .default
             case .control(let control):
                 control.removeFromSuperview()
+                (control as? ChoiceMenu)?.fitAccessory(tableWidth: tableView.bounds.width, title: row.title, hasIcon: row.icon != nil)
                 control.translatesAutoresizingMaskIntoConstraints = true
                 control.sizeToFit()
                 cell.accessoryView = control

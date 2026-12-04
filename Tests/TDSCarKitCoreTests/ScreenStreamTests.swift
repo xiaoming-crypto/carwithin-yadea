@@ -31,6 +31,20 @@ final class ScreenStreamTests: XCTestCase {
         XCTAssertThrowsError(try receiver.append(header(9 * 1024 * 1024, opcode: 0)))
         XCTAssertThrowsError(try ScreenStream.configuration(Data([1,0,0,0,0xff,0xe1,0,10,0x67])))
     }
+    func testTCPBoundariesPermanentlyRetireTheParser() throws {
+        for cut in [0, 1, 127, 128, 129] {
+            let stream = ScreenStream(secret: .init(size: .bits256), connectionID: 1)
+            let record = header(16, opcode: 0) + Data(count: 16)
+            _ = try stream.append(Data(record.prefix(cut)))
+            XCTAssertEqual(stream.finish(), cut == 0 ? .complete : .partialRecord)
+            XCTAssertEqual(stream.finish(), cut == 0 ? .complete : .partialRecord)
+            XCTAssertThrowsError(try stream.append(Data(record.dropFirst(cut))))
+        }
+        let rejected = ScreenStream(secret: .init(size: .bits256), connectionID: 2)
+        XCTAssertThrowsError(try rejected.append(header(9 * 1024 * 1024, opcode: 0)))
+        XCTAssertEqual(rejected.finish(), .rejected)
+        XCTAssertThrowsError(try rejected.append(Data()))
+    }
     // Minimal parameter sets: 2-byte HEVC NAL headers (VPS 32, SPS 33, PPS 34).
     private let vps = Data([0x40, 0x01, 0x0c])
     private let sps = Data([0x42, 0x01, 0x01, 0x01, 0x60, 0x00, 0x00, 0x00, 0xb0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5d, 0xa0])
@@ -76,6 +90,30 @@ final class ScreenStreamTests: XCTestCase {
         XCTAssertEqual(try sets.codecString(), "avc1.640028")
         XCTAssertEqual(try sets.decoderConfigurationRecord(),
                        Data([1, 0x64, 0, 0x28, 0xff, 0xe1, 0, 5, 0x67, 0x64, 0, 0x28, 0xac, 1, 0, 2, 0x68, 0xee]))
+    }
+    func testFirstPictureNeedsParametersAndAnAuthenticatedRandomAccessUnit() throws {
+        let avc = Data([1, 0x64, 0, 0x28, 0xff, 0xe1, 0, 2, 0x67, 1, 1, 0, 2, 0x68, 2])
+        for (configuration, delta, intra) in [(avc, Data([0x41, 1]), Data([0x65, 2])),
+                                               (hvcC(), Data([0x02, 1]), Data([0x26, 1]))] {
+            let secret = SymmetricKey(size: .bits256)
+            let key = PairVerify.derive(secret, salt: "DataStream-Salt7", info: "DataStream-Output-Encryption-Key")
+            let stream = ScreenStream(secret: secret, connectionID: 7)
+            func append(_ unit: Data, counter: UInt8) throws {
+                let plain = try AnnexB.lengthPrefixed([unit])
+                let head = header(plain.count + 16, opcode: 0)
+                var nonce = Data(count: 12); nonce[4] = counter
+                let box = try ChaChaPoly.seal(plain, using: key, nonce: .init(data: nonce), authenticating: head)
+                _ = try stream.append(head + box.ciphertext + box.tag)
+            }
+            try append(intra, counter: 0)
+            XCTAssertFalse(stream.hasOpeningPicture)
+            _ = try stream.append(header(configuration.count, opcode: 1) + configuration)
+            XCTAssertFalse(stream.hasOpeningPicture)
+            try append(delta, counter: 1)
+            XCTAssertFalse(stream.hasOpeningPicture)
+            try append(intra, counter: 2)
+            XCTAssertTrue(stream.hasOpeningPicture)
+        }
     }
     func testEventParserAcceptsResponsesWithoutTreatingThemAsRequests() throws {
         var parser = RTSPParser(allowResponses: true)

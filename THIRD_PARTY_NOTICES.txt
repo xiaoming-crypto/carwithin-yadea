@@ -148,3 +148,9 @@ BSD-2-Clause; unmodified vendor files under Sources/CTDSCarKitCrypto/Vendor/micr
 Only secp256k1 is enabled through a separate wrapper with platform secure random.
 License preserved in that directory and bundled App/DL-BMS-LICENSE.txt.
 https://github.com/kmackay/micro-ecc
+
+KoveMirror (MIT)
+----------------
+The experimental KOVE 800X 2024 Touring output uses the Kove24 Swift code
+from a contributor's CarWithin 1.5.71 source delivery, adapted from
+https://github.com/MapaX/KoveMirror. See LICENSES/KoveMirror-MIT.txt.

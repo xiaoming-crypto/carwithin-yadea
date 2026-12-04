@@ -3,22 +3,27 @@ name: Sync Upstream CarWithin
 on:
   workflow_dispatch:
   schedule:
-    - cron: "0 2 * * 1"
+    - cron: "0 1 * * *"
 
 permissions:
   contents: write
+  issues: write
   pull-requests: write
 
 jobs:
   sync:
     runs-on: ubuntu-latest
+    outputs:
+      merged: ${{ steps.merge.outputs.merged }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          ref: main
           fetch-depth: 0
 
-      - name: Check and merge upstream xmz28/CarWithin
+      - name: Check and auto-merge upstream xmz28/CarWithin
+        id: merge
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -30,26 +35,51 @@ jobs:
           echo "Upstream ahead by $AHEAD commit(s)."
           if [ "$AHEAD" -eq 0 ]; then
             echo "Already up to date with xmz28/CarWithin."
+            echo "merged=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          BRANCH="sync/upstream-$(date -u +%Y%m%d)"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -b "$BRANCH"
 
           if git merge --no-edit upstream/main; then
-            git push -f origin "$BRANCH"
-            if ! gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number' | grep -q .; then
-              gh pr create \
-                --base main \
-                --head "$BRANCH" \
-                --title "chore: sync upstream xmz28/CarWithin ($(date -u +%Y-%m-%d))" \
-                --body "自动同步上游 \`xmz28/CarWithin\` 最新提交（共 ${AHEAD} 个提交）。合并后将自动触发 iOS IPA 构建。"
-            fi
+            git push origin main
+            echo "Successfully merged upstream/main (${AHEAD} commit(s)) into main."
+            echo "merged=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::error::Merge conflicts detected when syncing upstream/main:"
-            git diff --name-only --diff-filter=U
+            CONFLICTS=$(git diff --name-only --diff-filter=U || true)
+            COMMITS=$(git log --oneline HEAD..upstream/main | head -n 30 || true)
             git merge --abort || true
+            echo "merged=false" >> "$GITHUB_OUTPUT"
+            echo "::error::Merge conflicts detected when syncing upstream/main:"
+            echo "$CONFLICTS"
+
+            ISSUE_TITLE="上游 CarWithin 同步存在合并冲突"
+            ISSUE_BODY=$(cat <<EOF
+          自动同步 \`xmz28/CarWithin\` 最新主线（落后 ${AHEAD} 个提交）时检测到文件冲突，已安全中止合并并保留当前 \`main\` 不变。
+
+          ### 冲突文件
+          \`\`\`
+          ${CONFLICTS}
+          \`\`\`
+
+          ### 上游待合入提交
+          \`\`\`
+          ${COMMITS}
+          \`\`\`
+          EOF
+            )
+            EXISTING=$(gh issue list --state open --search "\"${ISSUE_TITLE}\" in:title" --json number --jq '.[0].number // empty' || true)
+            if [ -n "$EXISTING" ]; then
+              gh issue comment "$EXISTING" --body "$ISSUE_BODY"
+            else
+              gh issue create --title "$ISSUE_TITLE" --body "$ISSUE_BODY"
+            fi
             exit 1
           fi
+
+  build:
+    needs: sync
+    if: needs.sync.outputs.merged == 'true'
+    uses: ./.github/workflows/build-ipa.yml
+    secrets: inherit

@@ -1,7 +1,60 @@
 import UIKit
+#if !targetEnvironment(macCatalyst)
+import AppIntents
+
+@available(iOS 16.0, *)
+struct OpenCarWithinIntent: AppIntent {
+    static let title: LocalizedStringResource = "打开 CarWithin"
+    static let openAppWhenRun = true
+
+    func perform() async throws -> some IntentResult {
+        // Shortcuts brings the app forward. Projection follows its own settings.
+        .result()
+    }
+}
+
+@available(iOS 16.0, *)
+struct StartCarWithinProjectionIntent: AppIntent {
+    static let title: LocalizedStringResource = "启动 CarWithin 投屏"
+    static let openAppWhenRun = true
+
+    func perform() async throws -> some IntentResult {
+        await MainActor.run {
+            AppDelegate.dispatchProjectionCommand("start")
+        }
+        return .result()
+    }
+}
+
+@available(iOS 16.0, *)
+struct StopCarWithinProjectionIntent: AppIntent {
+    static let title: LocalizedStringResource = "停止 CarWithin 投屏"
+    static let openAppWhenRun = false
+
+    func perform() async throws -> some IntentResult {
+        await MainActor.run {
+            AppDelegate.dispatchProjectionCommand("stop")
+        }
+        return .result()
+    }
+}
+#endif
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
+    static let projectionCommandNotification = Notification.Name("CarWithin.ProjectionCommand")
+    @MainActor static var pendingIntentCommand: String?
+
+    @MainActor
+    static func dispatchProjectionCommand(_ command: String) {
+        pendingIntentCommand = command
+        NotificationCenter.default.post(
+            name: projectionCommandNotification,
+            object: nil,
+            userInfo: ["command": command]
+        )
+    }
+
     func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession,
                      options: UIScene.ConnectionOptions) -> UISceneConfiguration {
         let configuration = UISceneConfiguration(name: "Receiver", sessionRole: connectingSceneSession.role)
@@ -12,11 +65,14 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
+    private weak var receiverController: ReceiverViewController?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: scene)
-        let navigation = UINavigationController(rootViewController: ReceiverViewController())
+        let controller = ReceiverViewController()
+        receiverController = controller
+        let navigation = UINavigationController(rootViewController: controller)
         let appearance = UINavigationBarAppearance()
         appearance.configureWithDefaultBackground()
         appearance.titleTextAttributes = [.foregroundColor: UIColor.label]
@@ -26,5 +82,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = navigation
         window.makeKeyAndVisible()
         self.window = window
+        if let url = connectionOptions.urlContexts.first?.url { controller.handleProjectionURL(url) }
+    }
+
+    func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+        if let url = contexts.first?.url { receiverController?.handleProjectionURL(url) }
     }
 }

@@ -32,6 +32,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     @Published private(set) var staleKeyVehicleName: String?
 
     var onLog: ((String) -> Void)?
+    var onNavigationConfirmed: (() -> Void)?
 
     var canBeginPairing: Bool {
         purpose == .pairing && phase == .needsPairing && peripheral?.state == .connected
@@ -61,7 +62,9 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
 
     private var central: CBCentralManager!
     private let defaults: UserDefaults
-    private let keyStore = NinebotVehicleKeyStore()
+    private let keyStore: NinebotVehicleKeyStore
+    private let profileGarageKey: String
+    let profileSuffix: String
     private var purpose: Purpose?
     private var attemptVehicle: NinebotVehicle?
     private var pendingProjection: NinebotVehicle?
@@ -108,9 +111,12 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     private var endingAfterStopWrite = false
     private var stopWriteSubmitted = false
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, profileSuffix: String = "") {
         self.defaults = defaults
-        garage = defaults.data(forKey: Self.garageKey)
+        self.profileSuffix = profileSuffix
+        profileGarageKey = Self.garageKey + profileSuffix
+        keyStore = NinebotVehicleKeyStore(profileSuffix: profileSuffix)
+        garage = defaults.data(forKey: profileGarageKey)
             .flatMap { try? JSONDecoder().decode(NinebotVehicleSelection.self, from: $0) }
             ?? NinebotVehicleSelection()
         super.init()
@@ -278,7 +284,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
         var changed = garage
         update(&changed)
         garage = changed
-        defaults.set(try? JSONEncoder().encode(changed), forKey: Self.garageKey)
+        defaults.set(try? JSONEncoder().encode(changed), forKey: profileGarageKey)
     }
 
     func cancelPairing() {
@@ -425,6 +431,11 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
         } catch { fail(CWL("认证指令发送失败：{1}", [error.localizedDescription]), retryable: false) }
     }
 
+    func retryNavigationForWiFiRecovery() {
+        guard phase == .active, authenticated, wantsSession, purpose == .projection else { return }
+        requestNavigation()
+    }
+
     private func requestNavigation() {
         do {
             retries = 0
@@ -454,6 +465,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
                     reconnectCount = 0
                     logBLE("仪表已确认导航开启（0x71 ACK）")
                     transition(.active, CWL("仪表已确认导航开启。"))
+                    onNavigationConfirmed?()
                 }
                 // STOP has the same empty ACK as START. An older START ACK can
                 // arrive here, so it must never clear a still-queued STOP or be
@@ -532,11 +544,11 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
                     candidateKeys.removeAll()
                     logBLE("0x5D 认证成功！purpose=\(purpose == .pairing ? "pairing" : "projection")")
                     if purpose == .pairing {
-                        let alreadySelected = garage.selected?.id == selection.id
-                        updateGarage { $0.save(selection) }
-                        finishDisconnect(message: alreadySelected
-                            ? CWL("配对完成。现在可以直接启动投屏。")
-                            : CWL("配对完成。请在「已配对车辆」中选择这台车。"))
+                        updateGarage {
+                            $0.save(selection)
+                            $0.select(selection.id)
+                        }
+                        finishDisconnect(message: CWL("配对完成。现在可以直接启动投屏。"))
                     } else if purpose == .projection && wantsSession {
                         requestNavigation()
                     }

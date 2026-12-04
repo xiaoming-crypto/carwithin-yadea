@@ -27,12 +27,30 @@ final class ReleaseDownload: NSObject, ObservableObject, URLSessionDownloadDeleg
         configuration.timeoutIntervalForResource = 10 * 60
         let session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
         self.session = session
-        var request = URLRequest(url: asset.browser_download_url)
+        var request: URLRequest
+        if let token = AppReleaseAuth.token(), let apiURL = asset.url {
+            request = URLRequest(url: apiURL)
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
+        } else {
+            request = URLRequest(url: asset.browser_download_url)
+        }
         request.setValue("CarWithin-iOS", forHTTPHeaderField: "User-Agent")
         let task = session.downloadTask(with: request)
         task.taskDescription = identifier
         self.task = task
         task.resume()
+    }
+
+    nonisolated func urlSession(_ session: URLSession, task: URLSessionTask,
+                                willPerformHTTPRedirection response: HTTPURLResponse,
+                                newRequest request: URLRequest,
+                                completionHandler: @escaping (URLRequest?) -> Void) {
+        var redirected = request
+        if redirected.url?.host?.lowercased() != "api.github.com" {
+            redirected.setValue(nil, forHTTPHeaderField: "Authorization")
+        }
+        completionHandler(redirected)
     }
 
     func cancel() {

@@ -3,6 +3,8 @@ package com.example.carwithin;
 import android.graphics.*;
 import android.media.*;
 import android.os.*;
+import android.system.ErrnoException;
+import android.system.OsConstants;
 import java.io.*;
 import java.net.*;
 import java.nio.*;
@@ -10,7 +12,12 @@ import java.util.*;
 import java.util.concurrent.locks.LockSupport;
 
 public final class MirrorSession {
-    public interface Listener {void log(String message);void stats(String message);void finished();}
+    public interface Listener {
+        void log(String message);
+        void stats(String message);
+        void finished();
+        default void finished(String reason) { finished(); }
+    }
     public interface FrameSource {
         boolean draw(Canvas canvas, Paint paint, int frame);
         default long freshFrames() { return -1; }
@@ -20,6 +27,7 @@ public final class MirrorSession {
         default boolean hasFreshFrame() { return true; }
         default void submitted() {}
         default long maxReadyGapNs() { return 0; }
+        default boolean observeFrames(Runnable listener) { return false; }
         default void close() {}
     }
     private final android.content.Context context;
@@ -30,20 +38,31 @@ public final class MirrorSession {
     private final StreamProfile profile;
     private final FrameSource source;
     private volatile boolean stopped;
+    private volatile Thread jpegSender;
     private volatile DatagramSocket video,control;
     private volatile TailingConnection tailing;
+    private volatile YunmoConnection yunmo;
+    private volatile Kove450RRConnection kove450RR;
+    private volatile ShouquConnection shouqu;
 
     public MirrorSession(android.content.Context context,P2pController.Route route,File capture,boolean repeatKey,StreamProfile profile,FrameSource source,Listener listener) {
         this.context=context.getApplicationContext();this.route=route;this.capture=capture;this.repeatKey=repeatKey;this.profile=profile;this.listener=listener;
         this.source=source!=null?source:(canvas,paint,frame)->{
-            canvas.save();canvas.scale(profile.width()/848f,profile.height()/480f);TestPattern.draw(canvas,paint,frame,profile.fps());canvas.restore();return true;
+            canvas.save();canvas.scale(canvas.getWidth()/848f,canvas.getHeight()/480f);TestPattern.draw(canvas,paint,frame,profile.fps());canvas.restore();return true;
         };
     }
     public void stop() {
         stopped=true;
+        LockSupport.unpark(jpegSender);
+        ShouquConnection shouquSession=shouqu;
+        if(shouquSession!=null)shouquSession.close();
+        Kove450RRConnection koveSession = kove450RR;
+        if (koveSession != null) koveSession.close();
+        YunmoConnection yunmoSession = yunmo;
+        if (yunmoSession != null) yunmoSession.close();
         TailingConnection connection=tailing;
         if(connection!=null) {
-            if(profile.transport()==StreamProfile.Transport.ZEEHO_TCP)connection.cancelVideoRead();
+            if(profile.isZeeho())connection.cancelVideoRead();
             else connection.close();
         }
 
@@ -59,24 +78,45 @@ public final class MirrorSession {
     }
     public void run() {
         if (stopped) return;
+        if (profile.transport()==StreamProfile.Transport.YUNMO_TCP && route!=null) { runYunmo(); return; }
         if(profile.transport()==StreamProfile.Transport.TAILING_TCP && route!=null){runTailing();return;}
+        if(profile.transport()==StreamProfile.Transport.SHOUQU_JPEG_TCP && route!=null){runShouqu();return;}
         if(profile.codec()==StreamProfile.Codec.JPEG){runJpeg();return;}
-        boolean zeeho=profile.transport()==StreamProfile.Transport.ZEEHO_TCP && route!=null;
+        boolean zeeho=profile.isZeeho() && route!=null;
         TailingConnection pxc=zeeho?new TailingConnection(context,route,profile,listener):null;
+        Kove450RRConnection kove = profile.transport()==StreamProfile.Transport.KOVE_450RR_TCP && route!=null
+            ? new Kove450RRConnection() : null;
+        ShouquConnection sq = profile.transport()==StreamProfile.Transport.SHOUQU_SQ_TCP && route!=null
+            ? new ShouquConnection(context,route,profile) : null;
+        shouqu=sq;
+        boolean tcp = zeeho || kove != null || sq != null;
+        kove450RR = kove;
         tailing=pxc;
         MediaCodec codec=null;GpuEncoderSurface gpu=null;Bitmap bitmap=null;FileOutputStream saved=null;
         long[] packets={0},bytes={0};int frames=0,replies=0,counter=0;long lastReply=0;
         try {
             if(stopped)return;
             boolean self=route==null;
-            if(pxc!=null)pxc.start();
+            int width=profile.width(),height=profile.height();
+            if(sq!=null) {
+                listener.stats("正在协商首驱 SQ H.264…");
+                height=sq.start();
+                listener.stats("首驱 SQ 已协商 "+width+"×"+height+"，等待画面");
+            } else if(kove!=null) {
+                listener.stats("正在协商凯越 450RR 曼岛Ⅱ H.264…");
+                kove.start(route);
+                listener.stats("凯越仪表已协商 640×352，等待画面");
+            } else if(pxc!=null) {
+                pxc.start();
+                width=pxc.mediaWidth();height=pxc.mediaHeight();
+                listener.stats("极核仪表已协商 "+width+"×"+height+"，等待画面");
+            }
             else if(!self) {
                 video=socket(5012);control=socket(5013);
                 listener.log("UDP 已绑定 "+route.local().getHostAddress()+":5012/5013 → "+route.remote().getHostAddress()+
                     (route.network()==null?"（P2P 本地地址绑定）":"（P2P Network 绑定）"));
             }
             if(capture!=null)saved=new FileOutputStream(capture);
-            int width=profile.width(),height=profile.height();
             MediaFormat format=MediaFormat.createVideoFormat("video/avc",width,height);
             format.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
             format.setInteger(MediaFormat.KEY_BIT_RATE,profile.bitrate());format.setInteger(MediaFormat.KEY_FRAME_RATE,profile.fps());
@@ -84,8 +124,9 @@ public final class MirrorSession {
             format.setInteger(MediaFormat.KEY_PRIORITY,0);
             format.setInteger(MediaFormat.KEY_LATENCY,1); // Encoder hint; actual support is device dependent.
             if(Build.VERSION.SDK_INT>=29)format.setInteger(MediaFormat.KEY_MAX_B_FRAMES,0);
-            format.setInteger(MediaFormat.KEY_PROFILE,MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline);
-            int level=profile.avcLevel();
+            format.setInteger(MediaFormat.KEY_PROFILE, kove==null
+                ? MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline : MediaCodecInfo.CodecProfileLevel.AVCProfileMain);
+            int level=StreamProfile.avcLevel(width,height,profile.fps());
             format.setInteger(MediaFormat.KEY_LEVEL,level==30?MediaCodecInfo.CodecProfileLevel.AVCLevel3:level==31?MediaCodecInfo.CodecProfileLevel.AVCLevel31:MediaCodecInfo.CodecProfileLevel.AVCLevel4);
             String name=new MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(format);
             try {
@@ -103,7 +144,7 @@ public final class MirrorSession {
                 codec=MediaCodec.createByCodecName(name);codec.configure(format,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);codec.start();
             }
             if(Build.VERSION.SDK_INT>=29)listener.log("编码器能力：硬件加速="+codec.getCodecInfo().isHardwareAccelerated()+"，纯软件="+codec.getCodecInfo().isSoftwareOnly());
-            listener.log("编码器 "+name+"，"+width+"×"+height+" Baseline / "+profile.fps()+"fps / "+profile.bitrate()/1000+"kbps；约每0.5秒请求关键帧");
+            listener.log("编码器 "+name+"，"+width+"×"+height+(kove==null?" Baseline / ":" Main / ")+profile.fps()+"fps / "+profile.bitrate()/1000+"kbps；约每0.5秒请求关键帧");
             bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
             Canvas canvas=new Canvas(bitmap);Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
             int[] rgb=gpu==null?new int[width*height]:null;
@@ -149,6 +190,8 @@ public final class MirrorSession {
             long inputMaxNs=0,lastOutputNs=0,outputGapMaxNs=0;int keyCount=0,maxFrameBytes=0;
             while(!stopped && (!self || SystemClock.elapsedRealtime()-began<3000)) {
                 long now=SystemClock.elapsedRealtime();
+                if(kove!=null) kove.tick(now);
+                if(sq!=null) sq.checkHealth();
                 if((kcpRef==null || kcpRef.waitSnd()<256) && inFlight.size()<2 && FramePacing.shouldSubmit(now,nextFrame,lastSubmittedAt,source.hasFreshFrame(),profile.fps())) {
                     if(now>=nextSync) {Bundle b=new Bundle();b.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME,0);codec.setParameters(b);nextSync=now+500;}
                     long drawStartedNs=SystemClock.elapsedRealtimeNanos();
@@ -200,7 +243,15 @@ public final class MirrorSession {
                     long timestamp=Math.max(0,(info.presentationTimeUs-firstPts)/1000);
                     if(saved!=null)saved.write(data);
                     long sendStartedNs=SystemClock.elapsedRealtimeNanos();
-                    if(pxc!=null) {
+                    if(kove!=null) {
+                        kove.send(data,timestamp);
+                        packets[0]++;
+                        bytes[0]+=data.length;
+                    } else if(sq!=null) {
+                        sq.sendVideo(data);
+                        packets[0]++;
+                        bytes[0]+=data.length;
+                    } else if(pxc!=null) {
                         pxc.sendAvc(data);
                         packets[0]++;
                         bytes[0]+=data.length;
@@ -247,8 +298,8 @@ public final class MirrorSession {
                 if(now>=nextStats) {
                     long elapsed=Math.max(1,now-lastStatsAt);
                     String rates=String.format(Locale.US,"来源 %.1f FPS · 编码 %.1f FPS",(sourceFrames-lastSourceFrames)*1000.0/elapsed,(frames-lastEncodedFrames)*1000.0/elapsed);
-                    listener.stats((self?"本机自检":"发送中")+" · "+rates+"\n累计编码 "+frames+" 帧 · "+(zeeho?"TCP":"RTP")+" "+packets[0]+" 包 / "+bytes[0]/1024+" KiB\n"+
-                        (self?"未发送网络数据":zeeho?"仪表已请求 "+packets[0]+" 帧": "仪表 RTCP 回应 "+replies+" 次"+(lastReply==0?"；尚无回应":"；距上次 "+(now-lastReply)/1000+" 秒")));
+                    listener.stats((self?"本机自检":"发送中")+" · "+rates+"\n累计编码 "+frames+" 帧 · "+(tcp?"TCP":"RTP")+" "+packets[0]+" 包 / "+bytes[0]/1024+" KiB\n"+
+                        (self?"未发送网络数据":zeeho?"仪表已请求 "+packets[0]+" 帧":sq!=null?"已提交 "+packets[0]+" 帧供仪表拉取":kove!=null?"已发送 "+packets[0]+" 帧":"仪表 RTCP 回应 "+replies+" 次"+(lastReply==0?"；尚无回应":"；距上次 "+(now-lastReply)/1000+" 秒")));
                     listener.log("FPS："+rates+"，目标 "+profile.fps()+" FPS");
                     if(kcpRef!=null)listener.log("KCP待确认/排队："+kcpRef.waitSnd()+"段");
                     listener.log(String.format(Locale.US,"手机耗时：画面合成+输入准备 %.1f ms/帧，编码提交至输出 %.1f ms/帧，待编码 %d 帧（非端到端延迟）",
@@ -266,10 +317,12 @@ public final class MirrorSession {
                 }
                 LockSupport.parkNanos(1000000);
             }
-            listener.log((self?"SELF_TEST_OK":"发送结束")+"：来源更新 "+sourceFrames+" 帧，编码 "+frames+" 帧，封包 "+packets[0]+" 个"+(zeeho?"（TCP）":"，RTCP 回应 "+replies+" 次")+
+            listener.log((self?"SELF_TEST_OK":"发送结束")+"：来源更新 "+sourceFrames+" 帧，编码 "+frames+" 帧，封包 "+packets[0]+" 个"+(tcp?"（TCP）":"，RTCP 回应 "+replies+" 次")+
                 (capture==null?"":"，本机视频="+capture.getName()));
         } catch(Exception e) {if(!stopped)listener.log("会话失败："+e.getClass().getSimpleName()+" / "+e.getMessage());}
         finally {
+            if(sq!=null){sq.close();shouqu=null;}
+            if(kove!=null){kove.close();kove450RR=null;}
             if(pxc!=null){pxc.finishMedia();pxc.close();tailing=null;}
             if(control!=null) {try {byte[] b=NinebotProtocol.bye();control.send(new DatagramPacket(b,b.length));}catch(Exception ignored){} control.close();control=null;}
             if(video!=null){video.close();video=null;}
@@ -280,67 +333,269 @@ public final class MirrorSession {
             listener.finished();
         }
     }
+    private static boolean isTransientJpegSocketError(Exception error) {
+        if (error instanceof PortUnreachableException || error instanceof NoRouteToHostException) return true;
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ErrnoException errno) {
+                return errno.errno == OsConstants.ECONNREFUSED || errno.errno == OsConstants.EHOSTUNREACH
+                    || errno.errno == OsConstants.ENETUNREACH || errno.errno == OsConstants.ENETDOWN
+                    || errno.errno == OsConstants.EADDRNOTAVAIL || errno.errno == OsConstants.ENOBUFS
+                    || errno.errno == OsConstants.EAGAIN;
+            }
+        }
+        return false;
+    }
+
+    private boolean openJpegSockets() throws Exception {
+        boolean waitingForRoute = false;
+        while (!stopped) {
+            try {
+                video = socket(NinebotProtocol.VIDEO_PORT);
+                control = socket(NinebotProtocol.CONTROL_PORT);
+                return true;
+            } catch (Exception error) {
+                if (video != null) {
+                    video.close();
+                    video = null;
+                }
+                if (!isTransientJpegSocketError(error)) throw error;
+                if (!waitingForRoute) {
+                    String message = "九号 4.3 寸：仪表网络尚未就绪，正在重试";
+                    listener.stats(message);
+                    listener.log(message + "（" + error.getMessage() + "）");
+                    waitingForRoute = true;
+                }
+                SystemClock.sleep(250);
+            }
+        }
+        return false;
+    }
+
     private void runJpeg() {
         Bitmap bitmap=null;FileOutputStream saved=null;
         NinebotJpegProtocol protocol=new NinebotJpegProtocol(new java.security.SecureRandom().nextInt());
         long timestampBase=new java.security.SecureRandom().nextInt()&0xffffffffL,lastTimestamp=timestampBase;
         long[] packetCount={0},byteCount={0};int frames=0,replies=0,counter=0;
         boolean self=route==null;
+        NinebotJpegHeartbeat heartbeat = new NinebotJpegHeartbeat();
+        String finishedReason = null;
+        jpegSender = Thread.currentThread();
+        boolean liveFrames = source.observeFrames(() -> LockSupport.unpark(jpegSender));
         try {
-            if(!self){video=socket(5012);control=socket(5013);}
+            if (!self && !openJpegSockets()) return;
             if(capture!=null)saved=new FileOutputStream(capture);
             bitmap=Bitmap.createBitmap(profile.width(),profile.height(),Bitmap.Config.ARGB_8888);
             Canvas canvas=new Canvas(bitmap);Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
             ByteArrayOutputStream encoded=new ByteArrayOutputStream(32768);
-            long began=SystemClock.elapsedRealtime(),nextFrame=began,nextBeat=began+1000,nextStats=began+1000;
-            long priorFrames=0,priorAt=began;Map<Integer,Long> probes=new LinkedHashMap<>();
+            long began=SystemClock.elapsedRealtime(),nextFrame=began,nextBeat=began,nextStats=began+1000;
+            long lastFrame = -1;
+            byte[] cachedJpeg = null;
+            long priorFrames=0,priorAt=began;
             listener.log("JPEG/RTP："+profile.width()+"×"+profile.height()+" / "+profile.fps()+"FPS / 质量"+profile.jpegQuality()+"；1400字节分片，不使用H.264关键帧重复");
-            if(!self)listener.log("UDP "+route.local().getHostAddress()+":5012/5013 → "+route.remote().getHostAddress()+"（已验证P2P路由）");
+            if (!self) {
+                listener.log("UDP "+route.local().getHostAddress()+":5012/5013 → "+route.remote().getHostAddress()+"（已验证P2P路由）");
+                listener.stats("等待九号 4.3 寸仪表回应…");
+            }
             while(!stopped && (!self || SystemClock.elapsedRealtime()-began<3000)) {
                 long now=SystemClock.elapsedRealtime();
-                if(now>=nextFrame) {
-                    if(source.draw(canvas,paint,frames)) {
-                        encoded.reset();if(!bitmap.compress(Bitmap.CompressFormat.JPEG,profile.jpegQuality(),encoded))throw new IOException("JPEG编码失败");
-                        byte[] data=encoded.toByteArray();lastTimestamp=(timestampBase+now-began)&0xffffffffL;
-                        if(saved!=null)saved.write(data);
-                        protocol.sendFrame(data,lastTimestamp,p->{
-                            if(stopped)throw new InterruptedIOException("已停止");
-                            if(video!=null)video.send(new DatagramPacket(p,p.length));packetCount[0]++;byteCount[0]+=p.length;
-                        });frames++;source.submitted();
+                if (!self) {
+                    if (now >= nextBeat) {
+                        int id = counter++;
+                        byte[] probe = NinebotJpegProtocol.heartbeat(id);
+                        try {
+                            control.send(new DatagramPacket(probe, probe.length));
+                            heartbeat.sent(id, SystemClock.elapsedRealtime());
+                        } catch (IOException error) {
+                            if (!isTransientJpegSocketError(error)) throw error;
+                        }
+                        nextBeat = now + 1_000;
                     }
-                    nextFrame=FramePacing.nextDeadline(SystemClock.elapsedRealtime(),nextFrame,profile.fps());
+                    for (int n = 0; n < 8 && !stopped; n++) {
+                        DatagramPacket response = new DatagramPacket(new byte[2048], 2048);
+                        try {
+                            control.receive(response);
+                        } catch (SocketTimeoutException timeout) {
+                            break;
+                        } catch (IOException error) {
+                            if (!isTransientJpegSocketError(error)) throw error;
+                            break;
+                        }
+                        byte[] packet = Arrays.copyOf(response.getData(), response.getLength());
+                        int id = NinebotProtocol.heartbeatReply(packet);
+                        long delay = heartbeat.receive(id, SystemClock.elapsedRealtime());
+                        if (delay >= 0) {
+                            replies++;
+                            if (replies == 1) listener.log("九号 4.3 寸收到有效 RTCP 回应 #" + id + "，往返 " + delay + "ms");
+                        }
+                    }
+                    now = SystemClock.elapsedRealtime();
+                    NinebotJpegHeartbeat.State state = heartbeat.state(now);
+                    if (state == NinebotJpegHeartbeat.State.LOST) {
+                        finishedReason = "九号 4.3 寸仪表已停止回应，投屏已结束";
+                        listener.log(finishedReason);
+                        break;
+                    }
+                    if (state == NinebotJpegHeartbeat.State.WAITING) {
+                        if (now >= nextStats) {
+                            listener.stats("等待九号 4.3 寸仪表回应，请检查仪表是否已进入投屏模式");
+                            nextStats = now + 1_000;
+                        }
+                        LockSupport.parkNanos(5_000_000);
+                        continue;
+                    }
+                }
+                if(now>=nextFrame && (!liveFrames || source.hasFreshFrame() || lastFrame >= 0 && now-lastFrame>=500)) {
+                    if(source.draw(canvas,paint,frames)) {
+                        if (cachedJpeg == null || !liveFrames || source.freshFrame()) {
+                            encoded.reset();
+                            if (!bitmap.compress(Bitmap.CompressFormat.JPEG,profile.jpegQuality(),encoded)) throw new IOException("JPEG编码失败");
+                            cachedJpeg = encoded.toByteArray();
+                        }
+                        if (!self && heartbeat.state(SystemClock.elapsedRealtime()) != NinebotJpegHeartbeat.State.READY) continue;
+                        byte[] data=cachedJpeg;lastTimestamp=(timestampBase+now-began)&0xffffffffL;
+                        lastFrame = now;
+                        if(saved!=null)saved.write(data);
+                        try {
+                            protocol.sendFrame(data,lastTimestamp,p->{
+                                if(stopped)throw new InterruptedIOException("已停止");
+                                if(video!=null)video.send(new DatagramPacket(p,p.length));packetCount[0]++;byteCount[0]+=p.length;
+                            });
+                            frames++;
+                        } catch (IOException error) {
+                            if (!isTransientJpegSocketError(error)) throw error;
+                        }
+                        source.submitted();
+                    }
+                    nextFrame=liveFrames ? now + (1000 + profile.fps() - 1) / profile.fps()
+                        : FramePacing.nextDeadline(SystemClock.elapsedRealtime(),nextFrame,profile.fps());
                 }
                 now=SystemClock.elapsedRealtime();
-                if(control!=null) {
-                    if(now>=nextBeat) {
-                        int id=counter++;byte[] p=NinebotJpegProtocol.heartbeat(id);control.send(new DatagramPacket(p,p.length));
-                        probes.put(id,now);while(probes.size()>8)probes.remove(probes.keySet().iterator().next());nextBeat=now+1000;
-                    }
-                    for(int n=0;n<8;n++) {
-                        DatagramPacket response=new DatagramPacket(new byte[2048],2048);
-                        try{control.receive(response);}catch(SocketTimeoutException e){break;}
-                        byte[] p=Arrays.copyOf(response.getData(),response.getLength());int id=NinebotProtocol.heartbeatReply(p);
-                        Long sent=probes.remove(id);
-                        if(sent!=null){replies++;listener.log("JPEG RTCP #"+id+" 回应，往返 "+(SystemClock.elapsedRealtime()-sent)+"ms");}
-                        else listener.log("JPEG RTCP RX "+p.length+"B "+NinebotProtocol.hex(p,48));
-                    }
-                }
                 if(now>=nextStats) {
                     long fresh=source.freshFrames();
-                    listener.stats((self?"本机自检":"JPEG发送中")+String.format(Locale.US," · %.1f FPS",(frames-priorFrames)*1000.0/Math.max(1,now-priorAt))+"\nJPEG "+frames+"帧 · RTP "+packetCount[0]+"包 / "+byteCount[0]/1024+"KiB · RTCP回应 "+replies+"次");
+                    String status = self ? "本机自检" : frames == 0 ? "仪表已回应，等待发送画面" : "手机已发送画面，仪表显示状态未知";
+                    listener.stats(status+String.format(Locale.US," · %.1f FPS",(frames-priorFrames)*1000.0/Math.max(1,now-priorAt))+"\nJPEG "+frames+"帧 · RTP "+packetCount[0]+"包 / "+byteCount[0]/1024+"KiB · RTCP回应 "+replies+"次");
                     listener.log("JPEG统计：来源 "+(fresh<0?frames:fresh)+" 帧，编码 "+frames+" 帧，发送 "+packetCount[0]+" 包，回应 "+replies+" 次");
                     priorFrames=frames;priorAt=now;nextStats=now+1000;
                 }
-                LockSupport.parkNanos(1000000);
+                long delay = liveFrames && !source.hasFreshFrame()
+                    ? 20 : Math.max(1, Math.min(20, nextFrame - SystemClock.elapsedRealtime()));
+                LockSupport.parkNanos(delay * 1_000_000);
             }
             listener.log((self?"JPEG_SELF_TEST_OK":"JPEG发送结束")+"：编码 "+frames+" 帧，RTP "+packetCount[0]+" 包，RTCP回应 "+replies+" 次"+(capture==null?"":"，本机文件="+capture.getName()));
-        }catch(Exception e){if(!stopped)listener.log("JPEG会话失败："+e.getClass().getSimpleName()+" / "+e.getMessage());}
+        }catch(Exception e){
+            if (!stopped) {
+                finishedReason = "JPEG会话失败："+e.getClass().getSimpleName()+" / "+e.getMessage();
+                listener.log(finishedReason);
+            }
+        }
         finally {
-            if(control!=null){try{byte[] p=protocol.bye(lastTimestamp,System.currentTimeMillis());control.send(new DatagramPacket(p,p.length));}catch(Exception ignored){}control.close();control=null;}
+            source.observeFrames(null);
+            jpegSender = null;
+            if (control != null) {
+                if (heartbeat.state(SystemClock.elapsedRealtime()) == NinebotJpegHeartbeat.State.READY) {
+                    try {
+                        byte[] goodbye = protocol.bye(lastTimestamp, System.currentTimeMillis());
+                        control.send(new DatagramPacket(goodbye, goodbye.length));
+                    } catch (IOException ignored) {}
+                }
+                control.close();
+                control = null;
+            }
             if(video!=null){video.close();video=null;}if(bitmap!=null)bitmap.recycle();
-            if(saved!=null)try{saved.close();}catch(IOException ignored){}source.close();listener.finished();
+            if(saved!=null)try{saved.close();}catch(IOException ignored){}source.close();listener.finished(finishedReason);
         }
     }
+    private void runYunmo() {
+        Bitmap bitmap = null;
+        String reason = null;
+        try (YunmoConnection connection = new YunmoConnection()) {
+            yunmo = connection;
+            if (stopped) return;
+            listener.stats("正在协商 Yunmo 仪表…");
+            connection.start(route, profile.width(), profile.height());
+            listener.stats("Yunmo 仪表已协商 "+profile.width()+"×"+profile.height()+"，等待画面");
+            bitmap = Bitmap.createBitmap(profile.width(), profile.height(), Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(bitmap);
+            Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+            ByteArrayOutputStream jpeg = new ByteArrayOutputStream();
+            int count = 0;
+            long next = SystemClock.elapsedRealtime();
+            while (!stopped) {
+                long now = SystemClock.elapsedRealtime();
+                if (now < next) {
+                    LockSupport.parkNanos((next-now)*1_000_000);
+                    continue;
+                }
+                if (source.draw(canvas,paint,count)) {
+                    jpeg.reset();
+                    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, profile.jpegQuality(), jpeg)) throw new IOException("JPEG 编码失败");
+                    connection.send(jpeg.toByteArray());
+                    source.submitted();
+                    if (++count == 1) listener.stats("Yunmo 仪表已开始发送 JPEG");
+                }
+                next = FramePacing.nextDeadline(SystemClock.elapsedRealtime(), next, profile.fps());
+            }
+        } catch (Exception failure) {
+            if (!stopped) {
+                reason = "Yunmo 投屏失败：" + failure.getMessage();
+                listener.log(reason);
+            }
+        } finally {
+            yunmo = null;
+            if (bitmap != null) bitmap.recycle();
+            source.close();
+            listener.finished(reason);
+        }
+    }
+
+    private void runShouqu() {
+        Bitmap bitmap=null;
+        String reason=null;
+        try(ShouquConnection connection=new ShouquConnection(context,route,profile)) {
+            shouqu=connection;
+            if(stopped)return;
+            listener.stats("正在协商首驱仪表…");
+            connection.start();
+            listener.stats("首驱仪表已协商 480×208，等待画面");
+            bitmap=Bitmap.createBitmap(profile.width(),profile.height(),Bitmap.Config.ARGB_8888);
+            Canvas canvas=new Canvas(bitmap);
+            Paint paint=new Paint(Paint.FILTER_BITMAP_FLAG);
+            ByteArrayOutputStream jpeg=new ByteArrayOutputStream();
+            int frames=0;
+            long next=SystemClock.elapsedRealtime();
+            while(!stopped) {
+                connection.checkHealth();
+                long now=SystemClock.elapsedRealtime();
+                if(now>=next) {
+                    if(source.hasFreshFrame() && source.draw(canvas,paint,frames)) {
+                        for(int quality:new int[]{profile.jpegQuality(),50,35,20}) {
+                            jpeg.reset();
+                            if(bitmap.compress(Bitmap.CompressFormat.JPEG,quality,jpeg) &&
+                                jpeg.size()<=ShouquConnection.MAX_JPEG_BYTES) {
+                                connection.offer(jpeg.toByteArray());
+                                if(++frames==1)listener.stats("首驱 JPEG 已就绪，等待仪表逐帧拉取");
+                                break;
+                            }
+                        }
+                        source.submitted();
+                    }
+                    next=FramePacing.nextDeadline(SystemClock.elapsedRealtime(),next,profile.fps());
+                }
+                LockSupport.parkNanos(Math.max(1,Math.min(25,next-now))*1_000_000);
+            }
+        } catch(Exception failure) {
+            if(!stopped) {
+                reason="首驱投屏失败："+failure.getMessage();
+                listener.log(reason);
+            }
+        } finally {
+            shouqu=null;
+            if(bitmap!=null)bitmap.recycle();
+            source.close();
+            listener.finished(reason);
+        }
+    }
+
     private void runTailing() {
         Bitmap bitmap=null;TailingConnection connection=new TailingConnection(context,route,profile,listener);tailing=connection;
         try {

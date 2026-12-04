@@ -240,8 +240,10 @@ function audioStats(){
 setInterval(drainAudio,20);
 
 // ---------- connection ----------
+let socketOpenedAt=0,lastSocketMessageAt=0,readyAt=0;
 function teardown(){
  clearTimeout(firstFrameTimer);
+ readyAt=0;
  if(ws){ws.onopen=ws.onmessage=ws.onclose=ws.onerror=null;try{ws.close()}catch(e){}ws=null}
  fmt=null;shown=false;receiverReady=false;clockOffset=null;bestRtt=Infinity;
  audioOffered=false;clearAudio();audioStateChanged();
@@ -272,18 +274,19 @@ const viewerHex=Array.from(viewerBytes,b=>b.toString(16).padStart(2,'0')).join('
 const viewerID=viewerHex.replace(/^(........)(....)(....)(....)(............)$/,'$1-$2-$3-$4-$5');
 function connect(){
  setStatus('Connecting to CarWithin…');
+ socketOpenedAt=lastSocketMessageAt=performance.now();
  ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/stream`);ws.binaryType='arraybuffer';
  ws.onopen=()=>{
   ping();
   const ready=()=>{
-   receiverReady=true;setStatus('Connected; waiting for video');
+   readyAt=performance.now();receiverReady=true;setStatus('Connected; waiting for video');
    send({type:'ready',decoder:useWebCodecs?'webcodecs':'mse',viewer:viewerID,audioClock:!!AudioContextClass});sendDisplay();requestAudio()
   };
   if(useWebCodecs){ready();return}
   setStatus('Connected; starting the player…');bootMSE(ready)
  };
- ws.onmessage=e=>{if(typeof e.data==='string')onText(JSON.parse(e.data));else{const u=new Uint8Array(e.data);if(u[0]===3){onAudioPacket(u);return}received++;useWebCodecs?onPacketWC(u):onBinaryMSE(u)}};
- ws.onclose=()=>restart('Connection lost',false);ws.onerror=()=>{};
+ ws.onmessage=e=>{lastSocketMessageAt=performance.now();if(typeof e.data==='string')onText(JSON.parse(e.data));else{const u=new Uint8Array(e.data);if(u[0]===3){onAudioPacket(u);return}received++;useWebCodecs?onPacketWC(u):onBinaryMSE(u)}};
+ ws.onclose=()=>restart('Connection lost',false);ws.onerror=()=>restart('Connection lost',false);
 }
 function onText(m){
  if(m.type==='hello'){
@@ -305,7 +308,18 @@ function onText(m){
  if(m.decoder==='webcodecs')configureWC(m);else formatMSE(m);
 }
 function ping(){if(ws&&ws.readyState===1)send({type:'ping',t0:nowUs()})}
-setInterval(ping,1000);
+setInterval(()=>{
+ if(document.hidden||!ws)return;
+ const now=performance.now();
+ if((ws.readyState===0&&now-socketOpenedAt>5000)||
+    (ws.readyState===1&&now-lastSocketMessageAt>6000)){restart('Connection lost',false);return}
+ if(readyAt&&!fmt&&now-readyAt>8000){restart('No video received for an extended period',false);return}
+ ping();
+},1000);
+window.addEventListener('online',()=>{
+ if(retryTimer){clearTimeout(retryTimer);retryTimer=0;boot()}
+ else if(ws){restart('Connection lost',false)}
+});
 function firstFrame(){
  if(shown)return;shown=true;attempt=0;hold.hidden=true;clearTimeout(firstFrameTimer);
  if(fmt)setStatus(`CarPlay ${fmt.width}×${fmt.height} · ${fmt.fps} · ${fmt.name} · ${connectionProtocol}`,'ok');wake();

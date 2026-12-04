@@ -12,18 +12,23 @@ final class EryaConnection: @unchecked Sendable {
     private var lastReply = ProcessInfo.processInfo.systemUptime
     private var began = ProcessInfo.processInfo.systemUptime
     private var frames = 0
+    private let ityH264: Bool
     private let log: (String) -> Void
-    init(log: @escaping (String) -> Void) { self.log = log }
+    init(ityH264: Bool = false, log: @escaping (String) -> Void) {
+        self.ityH264 = ityH264
+        self.log = log
+    }
 
     func start(local: String, target: String, videoPort: UInt16 = 11111, controlPort: UInt16 = 11113) throws -> (Int, Int) {
         do {
             let c = try connect(local: local, target: target, port: controlPort, isControl: true)
+            if ityH264 { try c.write(EryaProtocol.control(["fun": "activate", "type": "1"])) }
             DispatchQueue.global(qos: .utility).async { [self] in receiveControl(c) }
             let v = try connect(local: local, target: target, port: videoPort, isControl: false)
             condition.lock(); began = ProcessInfo.processInfo.systemUptime; lastReply = began; condition.unlock()
             DispatchQueue.global(qos: .userInitiated).async { [self] in receiveVideo(v) }
             for attempt in 1...16 {
-                try v.write(EryaProtocol.start())
+                try v.write(ityH264 ? EryaProtocol.start(width: 1280, height: 640) : EryaProtocol.start())
                 log("Erya start request \(attempt); awaiting OK parameters")
                 condition.lock()
                 let deadline = Date().addingTimeInterval(0.5)
@@ -35,7 +40,7 @@ final class EryaConnection: @unchecked Sendable {
                 if stopped { throw TailingError.closed }
                 if let error { throw error }
                 if let ready {
-                    log("Erya negotiated \(ready.width)×\(ready.height) encoding=\(ready.encoding); JPEG ACK pacing")
+                    log("Erya negotiated \(ready.width)×\(ready.height) encoding=\(ready.encoding); \(ityH264 ? "H.264" : "JPEG ACK pacing")")
                     return (ready.width, ready.height)
                 }
             }
@@ -102,13 +107,20 @@ final class EryaConnection: @unchecked Sendable {
     private func receiveVideo(_ socket: TailingSocket) {
         do {
             while true {
-                let reply = try EryaProtocol.read { try socket.readExactly($0, timeout: 15) }
+                var firstRead = true
+                let reply = try EryaProtocol.read(allowIdleMarkers: ityH264) { count in
+                    defer { firstRead = false }
+                    return try socket.readExactly(count, timeout: 15, waitForFirstByte: ityH264 && firstRead)
+                }
                 condition.lock()
                 switch reply {
                 case .parameters(let p):
-                    if p.encoding != 420 { failure = TailingError.protocolFailure("Erya 当前实验仅支持 JPEG 420，仪表返回 \(p.encoding)") }
+                    if p.encoding != (ityH264 ? 2000 : 420) {
+                        let requiredEncoding = ityH264 ? "H.264 2000" : "JPEG 420"
+                        failure = TailingError.protocolFailure("Erya 当前实验仅支持 \(requiredEncoding)，仪表返回 \(p.encoding)")
+                    }
                     else if let old = parameters, old != p { failure = TailingError.protocolFailure("Erya 参数改变，请重新连接") }
-                    else { parameters = p }
+                    else { parameters = p; if ityH264 { lastReply = ProcessInfo.processInfo.systemUptime } }
                 case .event(let json):
                     if json["ack"] != nil { permit = true }
                     if json["ack"] != nil || json["ver"] != nil { lastReply = ProcessInfo.processInfo.systemUptime }
@@ -136,6 +148,24 @@ final class EryaConnection: @unchecked Sendable {
         }
         try checkLocked()
     }
+    func sendH264(_ frame: Data) throws {
+        condition.lock()
+        do { try checkLocked() } catch { condition.unlock(); throw error }
+        guard ityH264, parameters?.encoding == 2000, let socket = video else {
+            condition.unlock()
+            throw TailingError.protocolFailure("Erya H.264 媒体通道未就绪")
+        }
+        let elapsed = UInt32(truncatingIfNeeded: UInt64(max(0, ProcessInfo.processInfo.systemUptime - began) * 1000))
+        condition.unlock()
+        try socket.write(EryaProtocol.h264(frame, milliseconds: elapsed))
+        condition.lock()
+        frames += 1
+        let count = frames
+        lastReply = ProcessInfo.processInfo.systemUptime
+        condition.unlock()
+        if count == 1 || count % 100 == 0 { log("Erya H.264 sent frame=\(count) bytes=\(frame.count)") }
+    }
+
     func send(_ jpeg: Data) throws {
         condition.lock()
         do { try checkLocked() } catch { condition.unlock(); throw error }

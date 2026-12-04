@@ -19,8 +19,9 @@ struct YadeaProtocolSmoke {
         try testCanvasParsing()
         try testPresets()
         try testKeyMap()
+        try testGatewayAndSubnetProbe()
         try testLoopbackHandshakeAndYDLVariant()
-        print("PASS yadea: framing, magic variants (YD</YDL), CRC16, datagram buffer reuse, presets, keymap, loopback handshake")
+        print("PASS yadea: framing, magic variants (YD</YDL), CRC16, datagram buffer reuse, presets, keymap, subnet probe, loopback handshake")
     }
 
     static func testFrameAndChecksum() throws {
@@ -84,6 +85,28 @@ struct YadeaProtocolSmoke {
         try expect(map.action(forToken: "1A 01 00") == .up, "prefix hex matching")
         try expect(map.action(forToken: "1A 05 FF") == .back, "exact hex matching")
         try expect(map.action(forToken: "1A 99 00") == nil, "unmapped token returns nil")
+    }
+
+    static func testGatewayAndSubnetProbe() throws {
+        try expect(YadeaConnection.ipv4Gateway(for: "192.168.7.2") == "192.168.7.1", "gateway derivation")
+        try expect(YadeaConnection.ipv4Gateway(for: "bad.ip") == nil, "invalid ip gateway")
+        try expect(YadeaConnection.sameIPv4Slash24("192.168.7.2", "192.168.7.1"), "same /24 subnet")
+        try expect(!YadeaConnection.sameIPv4Slash24("192.168.1.2", "192.168.7.1"), "different /24 subnet")
+        try expect(!YadeaConnection.verifyInstrument(localIP: "192.168.1.2", targetIP: "192.168.7.1"), "reject cross-subnet probe")
+
+        let listener = try TailingSocket.listening(localIP: "127.0.0.1", port: 0)
+        let port = try listener.localPort
+        let acceptDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            defer { acceptDone.signal() }
+            if let peer = try? listener.accept(remoteIP: "127.0.0.1") {
+                peer.close()
+            }
+        }
+        try expect(YadeaConnection.verifyInstrument(localIP: "127.0.0.1", targetIP: "127.0.0.1", port: port), "listening probe succeeds")
+        _ = acceptDone.wait(timeout: .now() + 2)
+        listener.close()
+        try expect(!YadeaConnection.verifyInstrument(localIP: "127.0.0.1", targetIP: "127.0.0.1", port: port), "closed port probe fails")
     }
 
     static func testLoopbackHandshakeAndYDLVariant() throws {

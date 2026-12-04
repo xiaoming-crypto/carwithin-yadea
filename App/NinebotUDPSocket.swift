@@ -138,6 +138,11 @@ enum NinebotSocketError: LocalizedError {
         }
     }
 
+    var isAddressInUse: Bool {
+        if case .operation(_, EADDRINUSE) = self { return true }
+        return false
+    }
+
     var isRoutingError: Bool {
         guard case .operation(_, let code) = self else { return false }
         return Self.isRoutingError(code)

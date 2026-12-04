@@ -34,15 +34,17 @@ struct DisplayViewArea: Equatable {
         return Rect(x: x, y: y, width: w, height: h)
     }
 
+    // Persisted output ID for the 800X Hard instrument, whose own bar covers the bottom 30 pixels.
+    private static let kove800XHardOutputID = 46
     private static func key(_ output: Int) -> String { "carPlayViewArea.\(output)" }
 
     static func load(output: Int, defaults: UserDefaults = .standard) -> DisplayViewArea {
-        guard let values = defaults.array(forKey: key(output)) as? [Int], values.count == 4 else { return .full }
+        guard let values = defaults.array(forKey: key(output)) as? [Int], values.count == 4 else { return output == kove800XHardOutputID ? DisplayViewArea(bottom: 30) : .full }
         return DisplayViewArea(left: values[0], right: values[1], top: values[2], bottom: values[3])
     }
 
     func save(output: Int, defaults: UserDefaults = .standard) {
-        if isFull {
+        if isFull && output != Self.kove800XHardOutputID {
             defaults.removeObject(forKey: Self.key(output))
         } else {
             defaults.set([left, right, top, bottom], forKey: Self.key(output))

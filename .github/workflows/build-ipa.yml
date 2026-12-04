@@ -1,6 +1,7 @@
 name: Build CarWithin Yadea IPA
 
 on:
+  workflow_call:
   workflow_dispatch:
     inputs:
       bundle_id:
@@ -16,10 +17,14 @@ on:
     branches: [main]
     paths:
       - "App/**"
+      - "ProjectionWidget/**"
       - "Sources/**"
       - "Tools/generate_project.py"
       - "Tools/YadeaProtocolSmoke.swift"
+      - "Tools/MotorcycleProtocolSmoke.swift"
+      - "Tools/UpdateSmoke.swift"
       - "Tools/test_yadea.sh"
+      - "Tools/test_motorcycle.sh"
       - ".github/workflows/build-ipa.yml"
 
 permissions:
@@ -36,11 +41,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Run protocol smoke tests
+      - name: Run protocol and OTA smoke tests
         run: |
           set -euo pipefail
           bash Tools/test_yadea.sh
           bash Tools/test_motorcycle.sh
+          swiftc -swift-version 5 \
+            Sources/TDSCarKitCore/Localization.swift \
+            App/AppReleaseService.swift \
+            Tools/UpdateSmoke.swift \
+            -o /tmp/update-smoke
+          /tmp/update-smoke
+          rm -f /tmp/update-smoke
 
       - name: Stage MFi identity from GitHub Secrets
         env:
@@ -89,6 +101,25 @@ jobs:
 
           echo "MFI_EMBEDDED=$EMBEDDED" >> "$GITHUB_ENV"
 
+      - name: Stamp CI build number and optional OTA token
+        env:
+          OTA_GITHUB_TOKEN: ${{ secrets.OTA_GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          BASE_BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" App/Info.plist)
+          BUILD_NUM=$((BASE_BUILD * 1000 + GITHUB_RUN_NUMBER))
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_NUM}" App/Info.plist
+          echo "BUILD_NUM=${BUILD_NUM}" >> "$GITHUB_ENV"
+
+          if [ -n "${OTA_GITHUB_TOKEN:-}" ]; then
+            /usr/libexec/PlistBuddy -c "Add :CarWithinOTAToken string" App/Info.plist 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Set :CarWithinOTAToken ${OTA_GITHUB_TOKEN}" App/Info.plist
+            OTA_STATUS="已内置私有仓库只读令牌（支持 App 内 OTA）"
+          else
+            OTA_STATUS="未内置（可在 App「关于 → 私有仓库 OTA 令牌」填写，或配置 OTA_GITHUB_TOKEN Secret）"
+          fi
+          echo "OTA_STATUS=${OTA_STATUS}" >> "$GITHUB_ENV"
+
       - name: Generate Xcode project
         run: |
           set -euo pipefail
@@ -120,7 +151,7 @@ jobs:
             exit 1
           fi
 
-      - name: Package IPA
+      - name: Package IPA and generate OTA metadata
         run: |
           set -euo pipefail
           mkdir -p out
@@ -132,7 +163,9 @@ jobs:
 
           VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist")
           BUILD_NUM=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist")
+          MIN_OS=$(/usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "$APP/Info.plist" 2>/dev/null || echo "16.0")
           SHORT_SHA="${GITHUB_SHA::7}"
+          TAG="v${VERSION}-b${BUILD_NUM}"
           IPA_NAME="CarWithin-Yadea-${VERSION}-${SHORT_SHA}-unsigned.ipa"
 
           MFI_STATUS="未嵌入（需自备或配置 Secrets）"
@@ -148,17 +181,57 @@ jobs:
           (cd /tmp/ipa && zip -qry "$GITHUB_WORKSPACE/out/$IPA_NAME" Payload)
           rm -rf /tmp/ipa
 
+          IPA_PATH="out/$IPA_NAME"
+          IPA_SIZE=$(wc -c < "$IPA_PATH" | tr -d ' ')
+          IPA_SHA256=$(shasum -a 256 "$IPA_PATH" | awk '{print $1}')
+
+          python3 - "$VERSION" "$BUILD_NUM" "$MIN_OS" "$TAG" "$IPA_NAME" "$IPA_SIZE" "$IPA_SHA256" "$SHORT_SHA" <<'PYEOF'
+          import json
+          import sys
+          from pathlib import Path
+
+          version, build_num, min_os, tag, ipa_name, ipa_size, sha256, short_sha = sys.argv[1:]
+          notes = (
+              f"CarWithin 雅迪 5 寸优化版 {version}（构建 {build_num}，提交 {short_sha}）：\n"
+              "- 同步上游最新主线（支持灵动岛实时活动、URL Scheme 与快捷指令自动开投）\n"
+              "- CPU 软件渲染 + 独立编解码队列，锁屏后台骑行长时间不断流\n"
+              "- ENOBUFS 瞬时拥塞自适应退避降档 + 断线极速重连 + 离车断 Wi-Fi 静默待机回连\n"
+              "- 新增雅迪前台探测自动启动与「启动/停止 CarWithin 投屏」快捷指令动作\n"
+              "- App 内 OTA 更新源已切换为当前仓库"
+          )
+          metadata = {
+              "schemaVersion": 1,
+              "product": "CarWithin",
+              "platform": "ios",
+              "version": version,
+              "build": int(build_num),
+              "minimumOSVersion": min_os,
+              "releaseTag": tag,
+              "ipaName": ipa_name,
+              "size": int(ipa_size),
+              "sha256": sha256,
+              "notes": notes,
+          }
+          Path("out/ios-update.json").write_text(
+              json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
+              encoding="utf-8",
+          )
+          PYEOF
+
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "BUILD_NUM=$BUILD_NUM" >> "$GITHUB_ENV"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
           echo "IPA_NAME=$IPA_NAME" >> "$GITHUB_ENV"
           echo "MFI_STATUS=$MFI_STATUS" >> "$GITHUB_ENV"
 
           {
             echo "### 构建成功"
             echo "- 文件：\`$IPA_NAME\`"
+            echo "- Tag：\`$TAG\`"
             echo "- 版本：\`$VERSION ($BUILD_NUM)\`"
             echo "- Bundle ID：\`$BUNDLE_ID\`"
             echo "- MFi 身份：$MFI_STATUS"
+            echo "- OTA 状态：${OTA_STATUS:-未配置}"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload build artifacts
@@ -170,25 +243,26 @@ jobs:
           if-no-files-found: ignore
 
       - name: Publish GitHub Release
-        if: github.event_name == 'push' || inputs.create_release
+        if: github.event_name == 'push' || github.event_name == 'workflow_call' || inputs.create_release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="yadea-${VERSION}-$(date -u +%Y%m%d-%H%M%S)"
           NOTES=$(cat <<EOF
           基于上游 CarWithin (${VERSION}) 构建的雅迪 5 寸优化版（未签名 IPA，安装前请使用个人签名工具签名）。
 
           - **构建提交**: \`${GITHUB_SHA::7}\`
+          - **构建号**: \`${BUILD_NUM}\`
           - **Bundle ID**: \`${BUNDLE_ID}\`
           - **MFi 身份**: ${MFI_STATUS}
+          - **OTA 状态**: ${OTA_STATUS:-未配置}
           - **核心优化**:
-            - 独立 GPU 渲染与 JPEG 编码线程，不再阻塞 H.264 解码队列
-            - UDP 分片微间隔 Pacing + 拥塞自动降档退避 + 缓冲扩容
-            - 心跳容错 + 控制面断线检测 + 指数退避自动重连
-            - 支持目标帧率档位与画质/抗卡顿档位调节
+            - CPU 软件渲染与独立渲染/JPEG 编码管线，锁屏后台长跑稳定且不阻塞 H.264 解码队列
+            - UDP 分片微间隔 Pacing + ENOBUFS 瞬时拥塞退避降档 + 静态帧保活缓存
+            - 断线快速重连 + 离车断 Wi-Fi 后台静默待机自动回连
+            - 雅迪前台自动启动 + 「启动/停止 CarWithin 投屏」快捷指令自动化 + 帧率/画质档位调节
           EOF
           )
-          gh release create "$TAG" "out/${IPA_NAME}" \
+          gh release create "$TAG" "out/${IPA_NAME}" "out/ios-update.json" \
             --title "CarWithin Yadea ${VERSION} (${GITHUB_SHA::7})" \
             --notes "$NOTES"

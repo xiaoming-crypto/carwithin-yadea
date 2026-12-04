@@ -24,7 +24,10 @@ final class TailingConnection implements AutoCloseable {
     private String phoneId;
     private boolean videoPrefixSent;
     private volatile Socket reverseControl;
-    private boolean zeeho(){return profile.transport()==StreamProfile.Transport.ZEEHO_TCP;}
+    private boolean zeeho(){return profile.isZeeho();}
+    private volatile int mediaWidth,mediaHeight;
+    int mediaWidth(){return mediaWidth;}
+    int mediaHeight(){return mediaHeight;}
     private String brand(){return zeeho()?"极核":"台铃";}
     private volatile boolean closed;
     private volatile Socket video;
@@ -53,7 +56,7 @@ final class TailingConnection implements AutoCloseable {
             if(reply.command()!=0x70000011||!json(reply).optBoolean("status"))throw new IOException("仪表未接受投屏连接请求");
         }
         long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
-        while(!closed && failure==null && (identified.getCount()!=0||videoArrived.getCount()!=0||mediaStarted.getCount()!=0)) {
+        while(!closed && failure==null && (identified.getCount()!=0||videoArrived.getCount()!=0||mediaStarted.getCount()!=0||(profile.usesNewZeehoMedia() && reverseControl==null))) {
             if(System.nanoTime()>=deadline)throw new SocketTimeoutException(brand()+"会话未就绪，请退出官方投屏后重试；必要时重新连接仪表");
             Thread.sleep(50);
         }
@@ -61,13 +64,14 @@ final class TailingConnection implements AutoCloseable {
     }
     private void loadIdentity()throws Exception {
         synchronized(TailingConnection.class) {
-            android.content.SharedPreferences prefs=context.getSharedPreferences("tailing_identity", android.content.Context.MODE_PRIVATE);
+            String identity = profile.usesNewZeehoMedia() ? "zeeho_identity_2048" : "tailing_identity";
+            android.content.SharedPreferences prefs=context.getSharedPreferences(identity, android.content.Context.MODE_PRIVATE);
             String pub=prefs.getString("public",null),priv=prefs.getString("private",null);
             if(pub!=null&&priv!=null) {
                 KeyFactory f=KeyFactory.getInstance("RSA");
                 keys=new KeyPair(f.generatePublic(new X509EncodedKeySpec(Base64.decode(pub,Base64.NO_WRAP))),f.generatePrivate(new PKCS8EncodedKeySpec(Base64.decode(priv,Base64.NO_WRAP))));
             } else {
-                KeyPairGenerator g=KeyPairGenerator.getInstance("RSA");g.initialize(1024);keys=g.generateKeyPair();
+                KeyPairGenerator g=KeyPairGenerator.getInstance("RSA");g.initialize(profile.usesNewZeehoMedia()?2048:1024);keys=g.generateKeyPair();
             }
             phoneId=prefs.getString("phone_id",null);if(phoneId==null)phoneId=UUID.randomUUID().toString();
             if(!prefs.edit().putString("public",Base64.encodeToString(keys.getPublic().getEncoded(),Base64.NO_WRAP))
@@ -93,11 +97,30 @@ final class TailingConnection implements AutoCloseable {
     private void handle(Socket s,int port) {
         try {
             if(port==10921) { auxiliary(s);return; }
-            InputStream in=s.getInputStream();OutputStream out=s.getOutputStream();
+            PushbackInputStream in=new PushbackInputStream(s.getInputStream());
             while(!closed) {
+                if(profile.usesNewZeehoMedia() && reverseControl!=null) {
+                    s.setSoTimeout(0);
+                    int first=in.read();
+                    if(first<0) throw new EOFException("极核控制连接已关闭");
+                    s.setSoTimeout(5000);
+                    in.unread(first);
+                }
                 TailingProtocol.Message m=TailingProtocol.read(in,zeeho());int cmd=m.command();String response=null;boolean reply=true;
                 switch(cmd) {
                     case 0x10000:case 0x20000:case 0x10740:case 0x10040:case 0x70000000:break;
+                    case 0x103b0:
+                        if(profile.transport()==StreamProfile.Transport.ZEEHO_SE_PLUS_TCP) {
+                            sendControl(s,cmd+1,m.id(),null);reply=false;break;
+                        }
+                        if(!profile.usesNewZeehoMedia())throw new IOException("未支持的仪表扩展通知");
+                        break;
+                    case 0x103a0:case 0x10470:case 0x104a0:case 0x10020:
+                        if(profile.transport()==StreamProfile.Transport.ZEEHO_SE_PLUS_TCP)
+                            sendControl(s,cmd+1,m.id(),null);
+                        else if(!profile.usesNewZeehoMedia())throw new IOException("未支持的仪表扩展通知");
+                        reply=false;
+                        break;
                     case 0x10690:case 0x10780:case 0x103e0:
                         if(!zeeho())throw new IOException("意外的 PXC 能力消息");
                         break;
@@ -114,15 +137,26 @@ final class TailingConnection implements AutoCloseable {
                     case 0x10450:
                         long time=System.currentTimeMillis();response=new JSONObject().put("time",time).put("currentTime",time+TimeZone.getDefault().getOffset(time)).put("currentTimeZone",TimeZone.getDefault().getID()).toString();break;
                     case 0x80000010:reply=false;break;
-                    case 0x20021:case 0x20031:reply=false;break; // Responses, never requests.
-                    default:throw new IOException("未支持的 "+brand()+" 协商命令 0x"+Integer.toHexString(cmd));
+                    case 0x20021:case 0x20031:case 0x204c1:case 0x20051:case 0x205a1:reply=false;break; // Responses, never requests.
+                    default:
+                        if(!profile.usesNewZeehoMedia())
+                            throw new IOException("未支持的 "+brand()+" 协商命令 0x"+Integer.toHexString(cmd));
+                        listener.log("极核未处理控制通知 0x"+Integer.toHexString(cmd));
+                        reply=false;
                 }
-                if(reply)sendControl(s,cmd+1,response);
-                if(cmd==0x20000 && zeeho()) {
+                if(reply)sendControl(s,cmd+1,profile.usesNewZeehoMedia()?m.id():0,response);
+                if(cmd==0x20000 && zeeho() && reverseControl==null) {
+                    if(profile.usesNewZeehoMedia()) {
+                        sendControl(s,0x204c0,1,"{\"state\":0,\"msg\":\"\"}");
+                        sendControl(s,0x20020,2,display(2));
+                        sendControl(s,0x20030,3,display());
+                        sendControl(s,0x20050,4,null);
+                        sendControl(s,0x205a0,5,"{\"isMaskVisible\":false}");
+                    }
+                    sendControl(s,0x20590,profile.usesNewZeehoMedia()?6:0,"{\"control\":1}");
                     reverseControl=s;
-                    sendControl(s,0x20590,"{\"control\":1}");
                     threads.execute(()->zeehoKeepalive(s));
-                } else if(cmd==0x20000) {
+                } else if(cmd==0x20000 && !zeeho()) {
                     sendControl(s,0x20490,"{\"status\":0}");
                     sendControl(s,0x20020,display(2));
                     // Full-frame mirroring uses SAME mode while the host's native navigation UI is backgrounded.
@@ -141,15 +175,20 @@ final class TailingConnection implements AutoCloseable {
     }
     private void zeehoKeepalive(Socket s) {
         try {
+            boolean newMedia=profile.usesNewZeehoMedia();
+            int identifier=7;
             while(!closed && !s.isClosed()) {
-                Thread.sleep(1000);
-                if(!closed)sendControl(s,0x70000000,null);
+                Thread.sleep(newMedia?2000:1000);
+                if(!closed)sendControl(s,0x70000000,newMedia?identifier++:0,null);
             }
         } catch(InterruptedException e){Thread.currentThread().interrupt();}
         catch(IOException e){fail(e);}
     }
     private void sendControl(Socket s,int command,String json)throws IOException {
-        synchronized(s){s.getOutputStream().write(TailingProtocol.message(command,json));s.getOutputStream().flush();}
+        sendControl(s,command,0,json);
+    }
+    private void sendControl(Socket s,int command,int identifier,String json)throws IOException {
+        synchronized(s){s.getOutputStream().write(TailingProtocol.message(command,identifier,json));s.getOutputStream().flush();}
     }
     private String display()throws Exception {return display(1);}
     private String display(int mode)throws Exception {
@@ -165,13 +204,14 @@ final class TailingConnection implements AutoCloseable {
     private static JSONObject json(TailingProtocol.Message m)throws Exception{return new JSONObject(new String(m.payload(),StandardCharsets.UTF_8));}
     private String phoneInfo(String huid)throws Exception {
         Cipher rsa=Cipher.getInstance("RSA/ECB/PKCS1Padding");rsa.init(Cipher.ENCRYPT_MODE,keys.getPrivate());
-        byte[] identity=huid.getBytes(StandardCharsets.UTF_8);if(identity.length>117)throw new IOException("仪表身份长度异常");
+        byte[] identity=huid.getBytes(StandardCharsets.UTF_8);if(identity.length>(profile.usesNewZeehoMedia()?245:117))throw new IOException("仪表身份长度异常");
         signedIdentity=rsa.doFinal(identity);
         JSONObject j=new JSONObject().put("pxcVersion","1.0.2").put("phoneUUID",phoneId).put("phoneBrand",Build.BRAND).put("phoneModel",Build.MODEL)
             .put("phoneOsVersion",Integer.toString(Build.VERSION.SDK_INT)).put("phoneOs","Android").put("package",context.getPackageName())
             .put("versionCode",BuildConfig.VERSION_CODE).put("token",0).put("pubkey",Base64.encodeToString(keys.getPublic().getEncoded(),Base64.NO_WRAP))
             .put("encryptedHUID",Base64.encodeToString(signedIdentity,Base64.NO_WRAP)).put("bluetoothName","").put("supportH264IFrame",zeeho());
-        if(zeeho())j.put("supportFunctionEx",1073741952);else j.put("supportFunction",128);
+        if(profile.usesNewZeehoMedia())j.put("supportFunction",128).put("mirrorRequestReconnect",true);
+        else if(zeeho())j.put("supportFunctionEx",1073741952);else j.put("supportFunction",128);
         return j.toString();
     }
     private void auxiliary(Socket s)throws Exception {
@@ -184,14 +224,18 @@ final class TailingConnection implements AutoCloseable {
                 case 16:
                     if(payload.length<32)throw new IOException("台铃媒体配置过短");
                     int dimensions=ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN).getInt();
-                    int expected=zeeho()?(488<<16|1024):(272<<16|480);
-                    if(dimensions!=expected)throw new IOException("仪表媒体参数与配置不符："+(dimensions&65535)+"×"+(dimensions>>>16));
+                    if(!profile.acceptsMediaSize(dimensions&65535,dimensions>>>16))throw new IOException("仪表媒体参数与配置不符："+(dimensions&65535)+"×"+(dimensions>>>16));
                     if(!identified.await(5,TimeUnit.SECONDS))throw new IOException("媒体配置早于有效仪表身份");
                     byte[] echoed=Base64.decode(Arrays.copyOfRange(payload,32,payload.length),Base64.DEFAULT);
                     if(!Arrays.equals(echoed,signedIdentity))throw new IOException("台铃媒体身份回显不匹配");
                     Cipher rsa=Cipher.getInstance("RSA/ECB/PKCS1Padding");rsa.init(Cipher.DECRYPT_MODE,keys.getPublic());
                     if(!instrumentIdentity.equals(new String(rsa.doFinal(echoed),StandardCharsets.UTF_8)))throw new IOException("台铃媒体身份校验失败");
-                    byte[] response=ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(zeeho()?2:1).putShort((short)profile.width()).putShort((short)profile.height()).array();
+                    int width=profile.adaptiveZeeho()?(dimensions&65535)&~1:profile.width();
+                    int height=profile.adaptiveZeeho()?(dimensions>>>16)&~1:profile.height();
+                    if(mediaStarted.getCount()==0 && (width!=mediaWidth || height!=mediaHeight))
+                        throw new IOException(brand()+"仪表在启动后更改媒体尺寸");
+                    mediaWidth=width;mediaHeight=height;
+                    byte[] response=ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(zeeho()?2:1).putShort((short)width).putShort((short)height).array();
                     out.write(TailingProtocol.auxiliary(17,token,response));out.flush();configured=true;
                     listener.log("台铃媒体配置已回应："+payload.length+"字节，身份回显核对通过");break;
                 case 112:

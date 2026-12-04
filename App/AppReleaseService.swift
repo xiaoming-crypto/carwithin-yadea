@@ -7,7 +7,17 @@ struct AppRelease: Decodable, Identifiable, Sendable {
         let name: String
         let size: Int64
         let browser_download_url: URL
+        let url: URL?
         let digest: String?
+
+        init(id: Int, name: String, size: Int64, browser_download_url: URL, url: URL? = nil, digest: String? = nil) {
+            self.id = id
+            self.name = name
+            self.size = size
+            self.browser_download_url = browser_download_url
+            self.url = url
+            self.digest = digest
+        }
 
         var sha256: String? {
             guard let digest, digest.hasPrefix("sha256:") else { return nil }
@@ -28,8 +38,15 @@ struct AppRelease: Decodable, Identifiable, Sendable {
     let assets: [Asset]
     var update: IOSUpdateMetadata?
 
-    static let repository = URL(string: "https://github.com/xmz28/CarWithin")!
-    var version: String { tag_name.hasPrefix("v") ? String(tag_name.dropFirst()) : tag_name }
+    static let repository = URL(string: "https://github.com/xiaoming-crypto/carwithin-yadea")!
+    static let apiBase = "https://api.github.com/repos/xiaoming-crypto/carwithin-yadea"
+    var version: String {
+        let raw = tag_name.hasPrefix("v") ? String(tag_name.dropFirst()) : tag_name
+        if let dash = raw.firstIndex(of: "-") {
+            return String(raw[..<dash])
+        }
+        return raw
+    }
     var pageURL: URL { Self.repository.appendingPathComponent("releases/tag").appendingPathComponent(tag_name) }
     var isStable: Bool { !draft && !prerelease && ReleaseVersion(version) != nil }
     var ipa: Asset? {
@@ -39,6 +56,58 @@ struct AppRelease: Decodable, Identifiable, Sendable {
                 && $0.size > 0 && $0.size <= 500 * 1024 * 1024
                 && $0.browser_download_url == expected.appendingPathComponent($0.name)
         }
+    }
+}
+
+enum AppReleaseAuth {
+    static let userDefaultsKey = "carwithin.ota.githubToken"
+    static let infoPlistKey = "CarWithinOTAToken"
+
+    static func manualToken(defaults: UserDefaults = .standard) -> String? {
+        normalized(defaults.string(forKey: userDefaultsKey))
+    }
+
+    static func bundledToken(bundle: Bundle = .main) -> String? {
+        guard let raw = bundle.object(forInfoDictionaryKey: infoPlistKey) as? String else { return nil }
+        return normalized(raw)
+    }
+
+    static func token(defaults: UserDefaults = .standard, bundle: Bundle = .main) -> String? {
+        manualToken(defaults: defaults) ?? bundledToken(bundle: bundle)
+    }
+
+    static func saveToken(_ value: String?, defaults: UserDefaults = .standard) {
+        if let clean = normalized(value) {
+            defaults.set(clean, forKey: userDefaultsKey)
+        } else {
+            defaults.removeObject(forKey: userDefaultsKey)
+        }
+    }
+
+    static var statusSummary: String {
+        if manualToken() != nil { return CWL("已手动配置") }
+        if bundledToken() != nil { return CWL("已内置") }
+        return CWL("未配置")
+    }
+
+    private static func normalized(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              !trimmed.hasPrefix("$(") else { return nil }
+        return trimmed
+    }
+}
+
+private final class GitHubRedirectDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        var redirected = request
+        if redirected.url?.host?.lowercased() != "api.github.com" {
+            redirected.setValue(nil, forHTTPHeaderField: "Authorization")
+        }
+        completionHandler(redirected)
     }
 }
 
@@ -91,13 +160,15 @@ struct ReleaseVersion: Comparable {
 }
 
 enum ReleaseError: LocalizedError {
-    case missing, missingMetadata, invalid, response(Int), checksum, fileSize
+    case missing, missingMetadata, invalid, authRequired, response(Int), checksum, fileSize
 
     var errorDescription: String? {
         switch self {
         case .missing: return CWL("GitHub 暂无公开版本。")
         case .missingMetadata: return CWL("当前公开版本尚未提供 ios-update.json，请在 GitHub 查看发布记录。")
         case .invalid: return CWL("版本信息无效，请查看 GitHub 发布记录。")
+        case .authRequired:
+            return CWL("当前更新源为私有仓库，需要只读 GitHub 令牌。请在 GitHub Secrets 配置 OTA_GITHUB_TOKEN，或在「关于 → 私有仓库 OTA 令牌」中填入。")
         case .response(let status) where status == 403 || status == 429:
             return CWL("GitHub 暂时限制了请求，请稍后重试。")
         case .response(let status): return CWL("服务器返回 {1}，请稍后重试。", [String(describing: status)])
@@ -112,8 +183,18 @@ struct AppReleaseService {
         let releases: [AppRelease]
         let hasNext: Bool
     }
+    private static let defaultSession: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        return URLSession(configuration: configuration, delegate: GitHubRedirectDelegate(), delegateQueue: nil)
+    }()
+
     let session: URLSession
-    init(session: URLSession = .shared) { self.session = session }
+    let token: String?
+
+    init(session: URLSession? = nil, token: String? = AppReleaseAuth.token()) {
+        self.session = session ?? Self.defaultSession
+        self.token = token
+    }
 
     func latest() async throws -> AppRelease {
         var release = try await publishedLatest()
@@ -125,7 +206,12 @@ struct AppReleaseService {
               manifests[0].size > 0, manifests[0].size <= 128 * 1024 else { throw ReleaseError.invalid }
         // Fetch on every actual check, even when already current. The attachment's download_count
         // is only an approximate request count, not unique users or guaranteed successful checks.
-        let (metadataData, _) = try await read(address.absoluteString)
+        let metadataData: Data
+        if token != nil, let assetAPIURL = manifests[0].url {
+            (metadataData, _) = try await read(assetAPIURL.absoluteString, accept: "application/octet-stream")
+        } else {
+            (metadataData, _) = try await read(address.absoluteString)
+        }
         guard metadataData.count <= 128 * 1024 else { throw ReleaseError.invalid }
         let metadata = try JSONDecoder().decode(IOSUpdateMetadata.self, from: metadataData)
         try metadata.validate(for: release)
@@ -134,7 +220,9 @@ struct AppReleaseService {
             var assets = release.assets
             let ipa = assets[index]
             assets[index] = AppRelease.Asset(id: ipa.id, name: ipa.name, size: ipa.size,
-                                           browser_download_url: ipa.browser_download_url, digest: "sha256:" + metadata.sha256)
+                                           browser_download_url: ipa.browser_download_url,
+                                           url: ipa.url,
+                                           digest: "sha256:" + metadata.sha256)
             release = AppRelease(id: release.id, tag_name: release.tag_name, name: release.name, body: release.body,
                                  published_at: release.published_at, draft: release.draft, prerelease: release.prerelease,
                                  assets: assets, update: metadata)
@@ -146,26 +234,35 @@ struct AppReleaseService {
     func latestTag() async throws -> String { try await publishedLatest().tag_name }
 
     private func publishedLatest() async throws -> AppRelease {
-        let (data, _) = try await read("https://api.github.com/repos/xmz28/CarWithin/releases/latest")
+        let (data, _) = try await read(AppRelease.apiBase + "/releases/latest")
         let release = try Self.decoder().decode(AppRelease.self, from: data)
         guard release.isStable else { throw ReleaseError.invalid }
         return release
     }
 
     func history(page: Int) async throws -> Page {
-        let (data, response) = try await read("https://api.github.com/repos/xmz28/CarWithin/releases?per_page=30&page=\(page)")
+        let (data, response) = try await read(AppRelease.apiBase + "/releases?per_page=30&page=\(page)")
         let releases = try Self.decoder().decode([AppRelease].self, from: data).filter(\.isStable)
         return Page(releases: releases, hasNext: response.value(forHTTPHeaderField: "Link")?.contains("rel=\"next\"") == true)
     }
 
-    private func read(_ address: String) async throws -> (Data, HTTPURLResponse) {
+    private func read(_ address: String, accept: String = "application/vnd.github+json") async throws -> (Data, HTTPURLResponse) {
         var request = URLRequest(url: URL(string: address)!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue(accept, forHTTPHeaderField: "Accept")
         request.setValue("CarWithin-iOS", forHTTPHeaderField: "User-Agent")
+        if let token {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
         let (data, response) = try await session.data(for: request)
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw ReleaseError.invalid }
-        if http.statusCode == 404 { throw ReleaseError.missing }
+        if http.statusCode == 401 { throw ReleaseError.authRequired }
+        if http.statusCode == 404 {
+            if token == nil && address.hasPrefix(AppRelease.apiBase) {
+                throw ReleaseError.authRequired
+            }
+            throw ReleaseError.missing
+        }
         guard http.statusCode == 200 else { throw ReleaseError.response(http.statusCode) }
         guard data.count < 4 * 1024 * 1024 else { throw ReleaseError.invalid }
         return (data, http)

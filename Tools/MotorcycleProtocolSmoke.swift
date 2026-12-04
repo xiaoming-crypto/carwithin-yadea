@@ -11,12 +11,13 @@ private final class Box<T>: @unchecked Sendable {
     func set(_ value: T) { lock.lock(); self.value = value; lock.unlock() }
 }
 enum PxcConnection {
-    enum Variant { case standard, ns150la, ns125la }
+    enum Variant { case standard, ns150la, ns125la, ns150gx25, yilianTravel, qj600RS }
 }
 struct CfmotoProfile {
     let width: Int; let height: Int; let fps: Int; let bitrate: Int; let label: String
     var discoversEasyConn = false
     var pxcVariant: PxcConnection.Variant = .standard
+    var packageOverride: String? = nil
 }
 struct ConfigurationError: Error { let message: String; init(_ message: String) { self.message = message } }
 final class ThinkerRideBLE {
@@ -26,13 +27,21 @@ final class ThinkerRideBLE {
 }
 @main struct MotorcycleProtocolTests {
     static func main() throws {
-        try expect(MotorcycleProfile.allCases.count == 18, "profile list")
+        try expect(MotorcycleProfile.allCases.count == 33, "profile list")
         let honda = MotorcycleProfile.ns150la.pxcProfile
         try expect(honda.pxcVariant == .ns150la && honda.discoversEasyConn, "NS150LA uses its EasyConn variant")
-        try expect(MotorcycleProfile.allCases.filter { $0.pxcProfile.pxcVariant != .standard } == [.ns150la, .sundiroNS125LA],
-                   "existing motorcycle profiles retain the standard PXC variant")
+        let ns150gx = MotorcycleProfile.ns150gx25.pxcProfile
+        try expect(ns150gx.pxcVariant == .ns150gx25 && ns150gx.discoversEasyConn && ns150gx.width == 1600 && ns150gx.height == 700 && ns150gx.bitrate == 4_000_000,
+                   "NS150GX 2025 uses its EasyConn variant and 2x 800x350 canvas")
+        try expect(MotorcycleProfile.ns150gx25.menuTitle == MotorcycleProfile.ns150gx25.title, "verified NS150GX (2025) menu title omits experimental suffix")
+        let rt150e = MotorcycleProfile.zongshenRT150E.pxcProfile
+        try expect(rt150e.width == 480 && rt150e.height == 720 && rt150e.fps == 24 && rt150e.pxcVariant == .ns125la && rt150e.packageOverride == "net.easyconn.carman.easyride", "RT150E portrait PXC settings")
+        try expect(MotorcycleProfile.allCases.filter { $0.pxcProfile.packageOverride != nil } == [.zongshenRT150E], "PXC package override is exclusive to RT150E")
+        try expect(MotorcycleProfile.allCases.filter { $0.pxcProfile.pxcVariant != .standard } == [.ns150la, .sundiroNS125LA, .ns150gx25, .zongshenRT150E, .qjSaisai600RS, .kove800XEasyConn],
+                   "only known profiles use nonstandard PXC variants")
         try expect(MotorcycleProfile.kove625X.transport == .yunmo && MotorcycleProfile.kove450Rally.transport == .thinkerRide, "KOVE transports isolated")
         try expect(MotorcycleProfile.kove625X.menuTitle == MotorcycleProfile.kove625X.title, "verified 625X menu title")
+        try expect(MotorcycleProfile.kove450RRManIsland2.menuTitle == MotorcycleProfile.kove450RRManIsland2.title + CWL("（实验）"), "isolated 450RR candidate retains experimental suffix")
         try expect(MotorcycleProfile.koveInstrument.menuTitle == MotorcycleProfile.koveInstrument.title + CWL("（实验）"), "Erya remains experimental")
         try expect(MotorcycleProfile.kove450Rally.byteCatBLE && !MotorcycleProfile.kove800X.byteCatBLE, "BLE dialect per model")
         try expect(MotorcycleProfile.benelliTRK.pxcProfile.discoversEasyConn, "new EasyConn discovery gated")
@@ -87,12 +96,46 @@ final class ThinkerRideBLE {
         let objects = stream.append(Data("result\",\"result\":1}{\"a\":\"}\\\"\"}".utf8))
         try expect(objects.count == 2 && (objects[0]["result"] as? Int) == 1, "fragment assembly and escaped quote")
         try eryaFlow()
+        try ityH264Flow()
         try easyConnQR()
         try socketFlow()
         try socketFlow(kove625X: true)
         try thinkerFlow()
         print("PASS motorcycle: Erya/Yunmo wire fixtures, bounds, JPEG, BLE framing, TCP negotiation, ACK backpressure, cancellation")
     }
+    static func ityH264Flow() throws {
+        let control = try TailingSocket.listening(localIP: "127.0.0.1", port: 0)
+        let video = try TailingSocket.listening(localIP: "127.0.0.1", port: 0)
+        let connection = EryaConnection(ityH264: true, log: { _ in })
+        defer { connection.close(); control.close(); video.close() }
+        let peerDone = DispatchSemaphore(value: 0)
+        let peerError = Box<Error?>(nil)
+        let sample = Data([0, 0, 0, 1, 0x65, 0x88])
+        DispatchQueue.global().async {
+            defer { peerDone.signal() }
+            do {
+                let c = try control.accept(remoteIP: "127.0.0.1")
+                defer { c.close() }
+                let activation = try EryaProtocol.readControl { try c.readExactly($0, timeout: 3) }
+                try expect(activation["fun"] as? String == "activate", "ITY control startup")
+                let v = try video.accept(remoteIP: "127.0.0.1")
+                defer { v.close() }
+                try expect(v.readExactly(16) == EryaProtocol.start(width: 1280, height: 640), "ITY start canvas")
+                try v.write(Data([0xfe,0xfe,0x4f,0x4b,0x80,2,0,5,0,5,0x80,2,10,0xd0,7]))
+                let frame = try v.readExactly(16 + sample.count, timeout: 3)
+                try expect(frame[3] == 7 && frame.dropFirst(16) == sample, "ITY H.264 sends without JPEG ACK")
+                try expect(v.readExactly(12) == EryaProtocol.packet(5), "ITY stop packet")
+            } catch { peerError.set(error) }
+        }
+        let size = try connection.start(local: "127.0.0.1", target: "127.0.0.1",
+                                        videoPort: video.localPort, controlPort: control.localPort)
+        try expect(size == (1280, 640), "ITY negotiated canvas")
+        try connection.sendH264(sample)
+        connection.close()
+        try expect(peerDone.wait(timeout: .now() + 4) == .success, "ITY shutdown")
+        if let failure = peerError.get() { throw failure }
+    }
+
     static func eryaFlow() throws {
         try expect(EryaProtocol.start() == Data([0xaa,0xbb,0xcc,4,0,0,0,0,4,0,0,0,0xe0,1,0x80,2]), "Erya independent start fixture")
         let wire = try EryaProtocol.jpeg(Data([255,216,255,217]), milliseconds: 0x12345678)

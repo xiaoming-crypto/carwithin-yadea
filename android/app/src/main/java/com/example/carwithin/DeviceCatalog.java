@@ -6,6 +6,10 @@ public final class DeviceCatalog {
     public static boolean ninebotCandidate(String name) {
         return name!=null && name.matches("DIRECT-9c4h[A-Za-z0-9]{4,16}");
     }
+    public static boolean ninebotFiveCandidate(String name) {
+        return ninebotCandidate(name) ||
+                (name != null && name.matches("(?i)(?:DIRECT-)?c7[A-Za-z0-9]+"));
+    }
     public static boolean zeehoCandidate(String name) {
         return name!=null && name.matches("ZEEHO-[A-Fa-f0-9]{6}");
     }

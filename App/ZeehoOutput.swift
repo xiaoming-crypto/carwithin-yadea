@@ -18,7 +18,7 @@ final class ZeehoOutput {
     deinit { stop() }
 
     func start(localAddress: String, targetAddress: String, profile: TailingDisplayProfile,
-               frameRate: ZeehoFrameRate = .fps25,
+               frameRate: ZeehoFrameRate = .fps25, qianjiang: Bool = false,
                bitrateOverride: Int? = nil, encodeProfile: ZeehoEncodeProfile = .baseline,
                videoMode: ZeehoVideoMode = .transcode, sourceSize: InstrumentFrameSize? = nil,
                phone: TailingPhoneInfo, onState: @escaping (String) -> Void,
@@ -32,7 +32,7 @@ final class ZeehoOutput {
             ? kVTProfileLevel_H264_Main_AutoLevel
             : kVTProfileLevel_H264_Baseline_AutoLevel
         let next = Session(queue: queue, localAddress: localAddress, targetAddress: targetAddress,
-                           profile: profile, frameRate: frameRate, videoMode: videoMode,
+                           profile: profile, frameRate: frameRate, qianjiang: qianjiang, videoMode: videoMode,
                            sourceSize: sourceSize ?? profile.preferredSize, bitrate: bitrate,
                            prioritizeQuality: profile.prioritizesEncodingQuality,
                            profileLevel: level, encodeProfileName: encodeProfile.title, phone: phone,
@@ -108,7 +108,7 @@ final class ZeehoOutput {
         private var status = ""
 
         init(queue: DispatchQueue, localAddress: String, targetAddress: String, profile: TailingDisplayProfile,
-             frameRate: ZeehoFrameRate,
+             frameRate: ZeehoFrameRate, qianjiang: Bool,
              videoMode: ZeehoVideoMode, sourceSize: InstrumentFrameSize, bitrate: Int,
              prioritizeQuality: Bool, profileLevel: CFString, encodeProfileName: String,
              phone: TailingPhoneInfo, onState: @escaping (String) -> Void, onLog: @escaping (String) -> Void,
@@ -122,7 +122,7 @@ final class ZeehoOutput {
             self.encodeProfileName = encodeProfileName
             self.usesRelay = profile == .zeehoSEPlus && videoMode.effective(for: frameRate) == .relay
             self.connection = TailingConnection(localIP: localAddress, targetIP: targetAddress,
-                profile: profile, phone: phone, log: onLog)
+                profile: profile, phone: phone, qianjiang: qianjiang, log: onLog)
             self.onState = onState
             self.onLog = onLog
             self.requestKeyframe = requestKeyframe

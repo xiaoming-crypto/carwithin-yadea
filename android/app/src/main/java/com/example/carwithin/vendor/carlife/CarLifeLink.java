@@ -121,6 +121,9 @@ public final class CarLifeLink {
 
         /** 一帧 H.264（Annex-B，已解密）。 */
         void onVideoFrame(byte[] data, long timestampSec);
+        default void onAudioFormat(boolean navigation, int rate, int channels, int format) {}
+        default void onAudioFrame(boolean navigation, byte[] data, boolean aac) {}
+        default void onAudioStopped(boolean navigation, boolean pause) {}
 
         /** 会话结束（正常停止或出错）。 */
         void onClosed(String reason);
@@ -413,12 +416,37 @@ public final class CarLifeLink {
             }
             case MEDIA:
             case TTS:
+                onAudio(f);
+                break;
             case VR:
             case DATA:
-                // 本应用不转发音频，只做统计与丢弃
                 break;
             default:
                 break;
+        }
+    }
+
+    private void onAudio(Frame frame) {
+        boolean navigation = frame.channel == Channel.TTS;
+        int id = frame.messageId;
+        if (id == 0x00030002 || id == 0x00030003 || id == 0x00040002) {
+            callback.onAudioStopped(navigation, id == 0x00030003);
+            return;
+        }
+        if (id != 0x00030001 && id != 0x00040001 && id != 0x00030006 &&
+            id != 0x00030007 && id != 0x00040003 && id != 0x00040004) return;
+        byte[] body = frame.body;
+        if (body.length == 0) return;
+        if (encryptionOn && !navigation && body.length % 16 == 0) body = tryDecrypt(body, "MEDIA");
+        try {
+            if (id == 0x00030001 || id == 0x00040001) {
+                callback.onAudioFormat(navigation, Proto.Reader.intField(body, 1, 0),
+                    Proto.Reader.intField(body, 2, 0), Proto.Reader.intField(body, 3, 0));
+            } else {
+                callback.onAudioFrame(navigation, body, id == 0x00030007 || id == 0x00040004);
+            }
+        } catch (RuntimeException error) {
+            d("忽略无效音频数据：" + error.getClass().getSimpleName());
         }
     }
 

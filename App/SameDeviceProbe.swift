@@ -43,11 +43,18 @@ final class SameDeviceProbe {
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
                 guard let self, self.active, self.generation == run, !self.requested else { return }
+                // Older iPhones may finish identification before announcing CarPlay availability.
+                // Keep the existing outer deadline and wait for the real availability notification.
+                if self.linked && self.authenticated && self.identified { return }
                 self.finish(CWL("会话启动超时（链路={1}，认证={2}，识别={3}）", [String(describing: self.linked), String(describing: self.authenticated), String(describing: self.identified)]))
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 45) { [weak self] in
-                guard let self, self.active, self.generation == run, self.expectsLocalControl, !self.controlConnected else { return }
-                self.finish(CWL("未收到 CarPlay 控制连接，请检查 Wi-Fi 名称和密码后重试。兼容信道通常可保持默认值。"))
+                guard let self, self.active, self.generation == run else { return }
+                if !self.requested {
+                    self.finish(CWL("配件识别已完成，iPhone 尚未允许启动 CarPlay。"))
+                } else if self.expectsLocalControl && !self.controlConnected {
+                    self.finish(CWL("未收到 CarPlay 控制连接，请检查 Wi-Fi 名称和密码后重试。兼容信道通常可保持默认值。"))
+                }
             }
         } catch { finish(CWL("本机传输失败：{1}", [String(describing: error.localizedDescription)])) }
     }

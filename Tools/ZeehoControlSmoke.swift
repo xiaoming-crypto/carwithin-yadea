@@ -22,10 +22,12 @@ struct ZeehoControlSmoke {
                 return encoded.subdata(in: offset..<(offset + count))
             }
             precondition(response.payload.isEmpty && response.identifier == identifier)
-            for otherProfile: TailingDisplayProfile in [.zeeho62, .tailing43] {
+            for otherProfile: TailingDisplayProfile in [.zeeho62, .zeehoAE2, .zeehoAE5i, .tailing43] {
                 let excluded = try TailingProtocol.zeehoExtensionReply(to: request, profile: otherProfile)
                 precondition(excluded == nil)
             }
+            let ae4iReply = try TailingProtocol.zeehoExtensionReply(to: request, profile: .zeehoAE4i)
+            precondition(ae4iReply == (command == 0x103b0 ? encoded : nil))
             let repeatedReply = try TailingProtocol.zeehoExtensionReply(to: response, profile: .zeehoSEPlus)
             precondition(repeatedReply == nil)
         }
@@ -34,7 +36,7 @@ struct ZeehoControlSmoke {
             let acknowledgement = try TailingProtocol.zeehoExtensionReply(to: request, profile: .zeehoSEPlus)
             precondition(acknowledgement == nil)
         }
-        precondition(TailingError.protocolFailure("test").localizedDescription.contains("PXC"))
-        print("PASS: 5 SE+ notification acknowledgements, 6.2/4.3 profile isolation, identifiers, empty payloads, semantic-command and reply-loop exclusion")
+        precondition(TailingError.protocolFailure("test").localizedDescription.contains("test"))
+        print("PASS: SE+ and AE4i 0x103b0 acknowledgements, other profile isolation, identifiers, empty payloads, semantic-command and reply-loop exclusion")
     }
 }

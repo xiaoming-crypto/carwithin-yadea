@@ -9,9 +9,12 @@ import Foundation
 /// 4. 10921 上仪表下发采集配置与开流请求，10920 上仪表用 114 逐帧"拉"裸 H.264。
 final class PxcConnection: @unchecked Sendable {
     enum Variant: Equatable {
-        case standard, ns150la, ns125la
+        case standard, ns150la, ns125la, ns150gx25, yilianTravel, qj600RS
 
-        var packageName: String? { self == .standard ? nil : "com.sundirohonda.app" }
+        var packageName: String? { self == .ns125la || usesWakeProbe ? "com.sundirohonda.app" : nil }
+        var skipsEasyConnDiscovery: Bool { self == .ns150la || self == .ns150gx25 }
+        var usesWakeProbe: Bool { self == .ns150la || self == .ns150gx25 }
+        var respondsToEveryPull: Bool { self == .ns150la || self == .ns150gx25 }
     }
 
     struct MediaSize: Equatable {
@@ -33,6 +36,7 @@ final class PxcConnection: @unchecked Sendable {
         static let clientInfo: UInt32 = 0x10010
         static let phoneCapabilities: UInt32 = 0x10040
         static let querySpeed: UInt32 = 0x10690
+        static let channelAuth: UInt32 = 0x103b0
         static let checkSN: UInt32 = 0x103e0
         static let serialResult: UInt32 = 0x201c0
         static let queryStatus: UInt32 = 0x10430
@@ -57,6 +61,7 @@ final class PxcConnection: @unchecked Sendable {
     private var targetIP: String
     private var probePort: UInt16 = Port.probe
     private var discoveryPackage: String?
+    private let packageOverride: String?
     private let discoversEasyConn: Bool
     private let variant: Variant
     private let phone: TailingPhoneInfo
@@ -84,7 +89,9 @@ final class PxcConnection: @unchecked Sendable {
          identityProvider: @escaping () throws -> TailingIdentity = TailingIdentity.load,
          discoversEasyConn: Bool = false,
          variant: Variant = .standard,
+         packageOverride: String? = nil,
          log: @escaping (String) -> Void) {
+        self.packageOverride = packageOverride
         self.discoversEasyConn = discoversEasyConn
         self.variant = variant
         self.localIP = localIP
@@ -120,13 +127,14 @@ final class PxcConnection: @unchecked Sendable {
         let reportedFPS: UInt32?
         let encoder: UInt32
         let extensionFlag: UInt8?
+        let yilian: Bool
 
         var replyPayload: Data {
             var payload = Data()
             payload.appendLE(encoder)
             payload.appendLE(UInt16(size.width))
             payload.appendLE(UInt16(size.height))
-            if let extensionFlag { payload.append(extensionFlag) }
+            if !yilian, let extensionFlag { payload.append(extensionFlag) }
             return payload
         }
     }
@@ -147,13 +155,22 @@ final class PxcConnection: @unchecked Sendable {
         let requestedExtension = body.count >= 30 ? body[body.startIndex + 29] : 0
         let extensionFlag: UInt8?
         switch variant {
-        case .standard: extensionFlag = requestedExtension
+        case .standard, .qj600RS, .ns150gx25: extensionFlag = requestedExtension
+        case .yilianTravel: extensionFlag = nil
         case .ns150la: extensionFlag = nil
         case .ns125la: extensionFlag = requestedExtension == 0 ? nil : requestedExtension
         }
-        return CaptureConfiguration(size: MediaSize(width: width & ~1, height: height % 2 == 0 ? height : height + 1, fps: fps),
-            reportedFPS: reportedFPS, encoder: variant == .standard ? (encoder == 0 ? 2 : encoder) : 3,
-            extensionFlag: extensionFlag)
+        let yilian = variant == .yilianTravel
+        let size = yilian ? MediaSize(width: width & ~15, height: height & ~15, fps: fps)
+            : MediaSize(width: width & ~1, height: height % 2 == 0 ? height : height + 1, fps: fps)
+        let replyEncoder: UInt32
+        switch variant {
+        case .standard, .qj600RS, .ns150gx25: replyEncoder = encoder == 0 ? 2 : encoder
+        case .ns150la, .ns125la: replyEncoder = 3
+        case .yilianTravel: replyEncoder = 0
+        }
+        return CaptureConfiguration(size: size, reportedFPS: reportedFPS, encoder: replyEncoder,
+                                    extensionFlag: extensionFlag, yilian: yilian)
     }
 
     static func validatedMediaSize(_ body: Data) throws -> MediaSize {
@@ -162,8 +179,8 @@ final class PxcConnection: @unchecked Sendable {
 
     func start() throws {
         if discoversEasyConn {
-            // The NS150LA hotspot uses the fixed PXC probe port without mDNS.
-            if variant != .ns150la, let endpoint = EasyConnDiscovery.find(expected: targetIP.isEmpty ? nil : targetIP) {
+            // NS150LA and NS150GX (2025) hotspots use the fixed PXC probe port without mDNS.
+            if !variant.skipsEasyConnDiscovery, let endpoint = EasyConnDiscovery.find(expected: targetIP.isEmpty ? nil : targetIP) {
                 targetIP = endpoint.address; probePort = endpoint.port; discoveryPackage = endpoint.package
                 log("EasyConn mDNS：\(endpoint.address):\(endpoint.port)，\(endpoint.package)")
             } else {
@@ -190,7 +207,7 @@ final class PxcConnection: @unchecked Sendable {
         log("\(dashboard) TCP 已监听 \(localIP):\(Port.control)/\(Port.media)/\(Port.video)，正在探测仪表")
 
         let deadline: Date
-        if variant == .ns150la {
+        if variant.usesWakeProbe {
             deadline = Date().addingTimeInterval(20)
             try wakeNS150LA(until: deadline)
         } else {
@@ -201,7 +218,7 @@ final class PxcConnection: @unchecked Sendable {
         defer { condition.unlock() }
         while !closed && failure == nil && (huid == nil || !configured || !mediaStarted || video == nil) {
             if !condition.wait(until: deadline) {
-                if variant == .ns150la {
+                if variant.usesWakeProbe {
                     let stages = "身份已回应=\(huid != nil)，媒体已配置=\(configured)，收到开流请求=\(mediaStarted)，视频已回连=\(video != nil)"
                     throw TailingError.timeout("仪表未完成媒体协商（\(stages)），请确认仪表停在「手机互联」页面并退出官方投屏")
                 }
@@ -238,7 +255,7 @@ final class PxcConnection: @unchecked Sendable {
             guard let deadline else { return fallback }
             return max(0.001, min(fallback, deadline.timeIntervalSinceNow))
         }
-        let body = try TailingProtocol.json(["phoneType": "Android", "packageName": variant.packageName ?? discoveryPackage ?? phone.package])
+        let body = try TailingProtocol.json(["phoneType": "Android", "packageName": packageOverride ?? variant.packageName ?? discoveryPackage ?? phone.package])
         try socket.write(TailingProtocol.control(Command.probe, payload: body), timeout: timeout(5))
         let reply = try TailingProtocol.readControl { try socket.readExactly($0, timeout: timeout(4)) }
         let text = String(data: reply.payload, encoding: .utf8) ?? ""
@@ -299,8 +316,8 @@ final class PxcConnection: @unchecked Sendable {
                     if video == nil && !closed { video = socket; condition.broadcast() }
                     else {
                         socket.close()
-                        // Only NS150LA treats a closed video socket as a session failure.
-                        if variant == .ns150la {
+                        // Sundiro Honda instruments with pull pacing treat a closed video socket as a session failure.
+                        if variant.respondsToEveryPull {
                             condition.unlock()
                             continue
                         }
@@ -337,7 +354,7 @@ final class PxcConnection: @unchecked Sendable {
             }
         } catch {
             if let tailing = error as? TailingError, case .closed = tailing,
-               variant != .ns150la || port != Port.video || isClosed { return }
+               !variant.respondsToEveryPull || port != Port.video || isClosed { return }
             if !isClosed { log("\(dashboard) TCP\(port) 链路中断：\(error.localizedDescription)") }
             condition.lock()
             if p2cChannel === socket { p2cChannel = nil }
@@ -351,10 +368,10 @@ final class PxcConnection: @unchecked Sendable {
     private func control(_ socket: TailingSocket, _ request: TailingProtocol.Control) throws {
         switch request.command {
         case Command.channelControl:
-            try reply(socket, request.command, payload: Data())
-            if variant == .ns150la { log("\(dashboard) 主控制通道握手 0x00010000 → 0x00010001") }
+            try reply(socket, request, payload: Data())
+            if variant.usesWakeProbe { log("\(dashboard) 主控制通道握手 0x00010000 → 0x00010001") }
         case Command.channelData:
-            try reply(socket, request.command, payload: Data())
+            try reply(socket, request, payload: Data())
             guard variant == .ns125la else { break }
             // 收到 0x00020000 的这条 10922 连接就是 P2C 主动推送通道。
             condition.lock()
@@ -368,36 +385,77 @@ final class PxcConnection: @unchecked Sendable {
             try clientInfo(socket, request)
         case Command.querySpeed:
             log("\(dashboard) 仪表查询链路速度：\(String(data: request.payload, encoding: .utf8) ?? "")")
-            try reply(socket, request.command, payload: Data())
+            try reply(socket, request, payload: Data())
+        case Command.channelAuth where variant == .ns150gx25:
+            try reply(socket, request, payload: Data())
+            log("\(dashboard) 通道热点/鉴权信息 0x000103b0（\(request.payload.count) 字节，已脱敏）→ 回空确认 0x000103b1")
         case Command.checkSN:
             try checkSerialNumber(socket, request)
         case Command.clientInfoAck where variant == .ns125la:
             log("\(dashboard) 仪表下发 0x00010040：\(String(data: request.payload, encoding: .utf8) ?? "")")
-            try reply(socket, request.command, payload: Data())
+            try reply(socket, request, payload: Data())
             log("\(dashboard) → 已回 0x00010041")
+        case Command.queryStatus where variant == .qj600RS || variant == .yilianTravel,
+             Command.queryTime where variant == .qj600RS || variant == .yilianTravel:
+            try travelClockReply(socket, request)
         case Command.queryTime where variant == .ns125la:
             log("\(dashboard) 仪表请求同步时间")
-            try reply(socket, request.command, payload: try Self.queryTimeReply())
+            try reply(socket, request, payload: try Self.queryTimeReply())
         case Command.heartbeat:
-            try reply(socket, request.command, payload: Data())
-        case Command.phoneCapabilities where variant == .ns150la,
-             Command.queryStatus where variant == .ns150la,
-             Command.queryWeather where variant == .ns150la:
-            try reply(socket, request.command, payload: Data())
-        case Command.updateNotice where variant == .ns150la:
+            try reply(socket, request, payload: Data())
+        case Command.phoneCapabilities where variant.usesWakeProbe,
+             Command.queryStatus where variant.usesWakeProbe,
+             Command.queryWeather where variant.usesWakeProbe:
+            try reply(socket, request, payload: Data())
+        case Command.updateNotice where variant.usesWakeProbe:
             // Match the instrument's empty acknowledgement without opening an update session.
-            try reply(socket, request.command, payload: Data())
+            try reply(socket, request, payload: Data())
             log("\(dashboard) 收到 0x000104a0，已回复空确认 0x000104a1")
-        case Command.queryTime where variant == .ns150la:
-            try reply(socket, request.command, payload: Self.timePayload())
+        case Command.queryTime where variant.usesWakeProbe:
+            try reply(socket, request, payload: Self.timePayload())
         default:
             log(String(format: "\(dashboard) 控制通道未命名命令 0x%08x（%d 字节）",
                        request.command, request.payload.count))
-            if variant == .ns125la, Self.needsGenericAck(request.command) {
-                try reply(socket, request.command, payload: Data())
+            if (variant == .ns125la || variant == .ns150gx25 || variant == .qj600RS || variant == .yilianTravel), Self.needsGenericAck(request.command) {
+                try reply(socket, request, payload: Data())
                 log(String(format: "\(dashboard) → 已回 0x%08x", request.command &+ 1))
             }
         }
+    }
+
+    private func travelClockReply(_ socket: TailingSocket, _ request: TailingProtocol.Control) throws {
+        let replyCommand = request.command &+ 1
+        let payload = request.payload
+        let length = max(45, payload.count)
+        var out = Data(repeating: 0, count: length)
+        let copyLength = min(payload.count, length)
+        if copyLength > 0 { out.replaceSubrange(0..<copyLength, with: payload.prefix(copyLength)) }
+        if payload.count < 16 {
+            var head = Data()
+            head.appendLE(Int32(-2)); head.appendLE(Int32(0))
+            head.appendLE(Int32(1)); head.appendLE(Int32(0))
+            out.replaceSubrange(0..<16, with: head)
+        }
+        var stamp = ""
+        if payload.count >= 16 {
+            let end = min(payload.count, 16 + 29)
+            stamp = String(decoding: payload[16..<end], as: UTF8.self)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\0 "))
+        }
+        let year = Int(stamp.prefix(4)) ?? 0
+        let echo = payload.count >= 16 && !stamp.isEmpty && !(1969...1971).contains(year)
+        if !echo {
+            let now = Date()
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            let milliseconds = Int((now.timeIntervalSince1970 * 1000).truncatingRemainder(dividingBy: 1000))
+            let text = formatter.string(from: now) + String(format: ".%03d000000", milliseconds)
+            let bytes = Array(text.utf8).prefix(29)
+            if bytes.count > 0 { out.replaceSubrange(16..<(16 + bytes.count), with: bytes) }
+        }
+        try socket.write(TailingProtocol.control(replyCommand, payload: out))
+        log("\(dashboard) 仪表时间查询（\(payload.count) 字节）→ 回 0x\(String(replyCommand, radix: 16))（\(out.count) 字节，\(echo ? "回显" : "本机时间")）")
     }
 
     private func clientInfo(_ socket: TailingSocket, _ request: TailingProtocol.Control) throws {
@@ -421,8 +479,8 @@ final class PxcConnection: @unchecked Sendable {
             "phoneBrand": "Apple",
             "phoneModel": phone.model,
             "phoneOsVersion": phone.systemVersion,
-            "phoneOs": variant == .standard ? "iOS" : "Android",
-            "package": variant.packageName ?? phone.package,
+            "phoneOs": variant.packageName == nil ? "iOS" : "Android",
+            "package": packageOverride ?? variant.packageName ?? phone.package,
             "versionCode": variant == .ns125la ? 100 : phone.versionCode,
             "token": 0,
             "pubkey": try identity.publicKey().base64EncodedString(),
@@ -432,8 +490,8 @@ final class PxcConnection: @unchecked Sendable {
             "supportFunction": variant == .ns125la ? supportFunction : 0,
             "appVersionFingerPrint": variant == .ns125la ? "1.0.0" : "carwithin"
         ]
-        if variant != .standard { replyObject["supportFunctionEx"] = 0 }
-        try reply(socket, request.command, payload: try TailingProtocol.json(replyObject))
+        if variant.packageName != nil { replyObject["supportFunctionEx"] = 0 }
+        try reply(socket, request, payload: try TailingProtocol.json(replyObject))
         condition.lock()
         self.huid = huid
         condition.broadcast()
@@ -448,9 +506,9 @@ final class PxcConnection: @unchecked Sendable {
         let object = (try? TailingProtocol.object(request.payload)) ?? [:]
         let sn = object["sn"].map { "\($0)" } ?? ""
         log("\(dashboard) SN 校验：\(text)")
-        if variant != .ns150la { try reply(socket, request.command, payload: Data()) }
+        if variant != .ns150la { try reply(socket, request, payload: Data()) }
         let result: [String: Any] = ["isOk": true, "errCode": 0, "errMsg": "", "id": sn,
-                                     "client_set": variant == .ns150la ? "" : "easy_conn"]
+                                     "client_set": (variant == .ns150la || variant == .ns150gx25) ? "" : "easy_conn"]
         try socket.write(TailingProtocol.control(Command.serialResult, payload: try TailingProtocol.json(result)))
         log("\(dashboard) → SN 校验通过")
     }
@@ -490,11 +548,12 @@ final class PxcConnection: @unchecked Sendable {
         log("\(dashboard) → 已发 0x000201d0 SWITCH_FRONT")
     }
 
-    private func reply(_ socket: TailingSocket, _ command: UInt32, payload: Data) throws {
-        try socket.write(TailingProtocol.control(command &+ 1, payload: payload))
+    private func reply(_ socket: TailingSocket, _ request: TailingProtocol.Control, payload: Data) throws {
+        let identifier = variant == .ns150gx25 ? request.identifier : 0
+        try socket.write(TailingProtocol.control(request.command &+ 1, identifier: identifier, payload: payload))
     }
 
-    private static func timePayload(now: Date = Date(), timeZone: TimeZone = .current) throws -> Data {
+    static func timePayload(now: Date = Date(), timeZone: TimeZone = .current) throws -> Data {
         let milliseconds = Int64(now.timeIntervalSince1970 * 1_000)
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -524,7 +583,7 @@ final class PxcConnection: @unchecked Sendable {
             let changed = configured && (negotiated.width != size.width || negotiated.height != size.height)
             condition.unlock()
             guard !changed else { throw TailingError.protocolFailure("仪表会话内媒体尺寸发生变化，请重新连接") }
-            try socket.write(TailingProtocol.auxiliary(Command.configCapture + 1, token: request.token, payload: capture.replyPayload))
+            try socket.write(TailingProtocol.auxiliary(Command.configCapture + 1, token: variant == .yilianTravel ? 0 : request.token, payload: capture.replyPayload))
             if variant == .ns125la {
                 condition.lock()
                 let target = p2cChannel
@@ -558,8 +617,8 @@ final class PxcConnection: @unchecked Sendable {
             log("\(dashboard) 仪表要求开流，已回 113（等待仪表逐帧拉画面）")
         case Command.dataNext:
             condition.lock()
-            // NS150LA expects a length reply for every pull, including empty frames.
-            pendingFrameRequests = variant == .ns150la ? pendingFrameRequests + 1 : 1
+            // Sundiro Honda instruments expect a length reply for every pull, including empty frames.
+            pendingFrameRequests = variant.respondsToEveryPull ? pendingFrameRequests + 1 : 1
             condition.broadcast()
             condition.unlock()
         default:

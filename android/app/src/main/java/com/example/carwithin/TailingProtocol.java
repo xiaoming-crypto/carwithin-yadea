@@ -7,7 +7,7 @@ import java.nio.charset.StandardCharsets;
 /** Independently implemented from the Android TL-DASH-V2 wire capture. */
 public final class TailingProtocol {
     private TailingProtocol() {}
-    public record Message(int command,byte[] payload) {}
+    public record Message(int command,int id,byte[] payload) {}
     public record Auxiliary(int command,int token,byte[] payload) {}
     public static Auxiliary readAuxiliary(InputStream in)throws IOException {
         ByteBuffer b=ByteBuffer.wrap(exact(in,8)).order(ByteOrder.LITTLE_ENDIAN);
@@ -22,10 +22,13 @@ public final class TailingProtocol {
         if(size>0)b.put(payload);return b.array();
     }
     public static byte[] message(int command,String json) {
+        return message(command,0,json);
+    }
+    static byte[] message(int command,int id,String json) {
         byte[] payload=json==null?new byte[0]:json.getBytes(StandardCharsets.UTF_8);
         int size=16+payload.length;
         return ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN).putInt(command).putInt(size)
-                .putInt(command^size).putInt(0).put(payload).array();
+                .putInt(command^size).putInt(id).put(payload).array();
     }
     public static Message read(InputStream in)throws IOException {
         return read(in,false);
@@ -35,7 +38,7 @@ public final class TailingProtocol {
         int command=b.getInt(),size=b.getInt(),check=b.getInt(),reserved=b.getInt();
         if(size<16||size>65536||check!=(command^size)||(!allowInstrumentTag&&reserved!=0))
             throw new IOException("PXC 控制帧格式不匹配，命令 0x"+Integer.toHexString(command));
-        return new Message(command,exact(in,size-16));
+        return new Message(command,reserved,exact(in,size-16));
     }
     public static byte[] exact(InputStream in,int size)throws IOException {
         byte[] b=new byte[size];int offset=0;

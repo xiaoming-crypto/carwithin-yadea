@@ -28,7 +28,11 @@ struct NinebotVehicleKeyStore {
         }
     }
 
-    private let service = "local.tds.carkit.ninebot.ble-v2"
+    private let service: String
+
+    init(profileSuffix: String = "") {
+        service = "local.tds.carkit.ninebot.ble-v2" + profileSuffix
+    }
 
     /// Delete the exact vehicle record, including confirmed and pending keys.
     /// This deliberately does not load/decode it first: corrupt records must be removable.

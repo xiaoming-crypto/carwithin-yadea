@@ -30,6 +30,7 @@ struct TailingPorts {
 final class TailingConnection: @unchecked Sendable {
     private let localIP: String
     private var targetIP: String
+    private let qianjiang: Bool
     private let profile: TailingDisplayProfile
     private let phone: TailingPhoneInfo
     private let ports: TailingPorts
@@ -53,8 +54,10 @@ final class TailingConnection: @unchecked Sendable {
     private var dashboard: String { profile.isZeeho ? CWL("极核") : CWL("台铃") }
 
     init(localIP: String, targetIP: String, profile: TailingDisplayProfile, phone: TailingPhoneInfo,
+         qianjiang: Bool = false,
          ports: TailingPorts = .ios, identityProvider: @escaping () throws -> TailingIdentity = TailingIdentity.load,
          log: @escaping (String) -> Void) {
+        self.qianjiang = qianjiang
         self.localIP = localIP; self.targetIP = targetIP; self.profile = profile; self.phone = phone
         self.ports = ports; self.identityProvider = identityProvider; self.log = log
     }
@@ -84,22 +87,33 @@ final class TailingConnection: @unchecked Sendable {
             DispatchQueue.global(qos: .userInitiated).async { [self] in accept(server, port: port) }
         }
         log("\(dashboard) TCP 已监听 \(localIP):\(ports.control)/\(ports.auxiliary)/\(ports.video)，正在协商")
-        let announcement: TailingSocket
+        let announcement: TailingSocket?
         if let discoveredSocket { announcement = discoveredSocket }
         else {
-            announcement = try tracked(TailingSocket.create())
-            try announcement.connect(localIP: localIP, remoteIP: targetIP, port: ports.announcement)
+            let candidate = try tracked(TailingSocket.create())
+            do {
+                try candidate.connect(localIP: localIP, remoteIP: targetIP, port: ports.announcement)
+                announcement = candidate
+            } catch {
+                candidate.close()
+                guard qianjiang else { throw error }
+                try checkHealth()
+                log("钱江仪表探测未连接，等待仪表回连")
+                announcement = nil
+            }
         }
-        defer { announcement.close() }
-        try announcement.write(TailingProtocol.control(0x70000010, payload: TailingProtocol.json([
-            "phoneType": "iOS", "packageName": phone.package
-        ])))
-        let reply = try TailingProtocol.readControl { try announcement.readExactly($0, timeout: 3) }
-        guard reply.command == 0x70000011,
-              try TailingProtocol.object(reply.payload)["status"] as? Bool == true else {
-            throw TailingError.protocolFailure(CWL("仪表未接受 iOS 投屏请求"))
+        defer { announcement?.close() }
+        if let announcement {
+            try announcement.write(TailingProtocol.control(0x70000010, payload: TailingProtocol.json([
+                "phoneType": "iOS", "packageName": phone.package
+            ])))
+            let reply = try TailingProtocol.readControl { try announcement.readExactly($0, timeout: 3) }
+            guard reply.command == 0x70000011,
+                  try TailingProtocol.object(reply.payload)["status"] as? Bool == true else {
+                throw TailingError.protocolFailure(CWL("仪表未接受 iOS 投屏请求"))
+            }
         }
-        let deadline = Date().addingTimeInterval(20)
+        let deadline = Date().addingTimeInterval(qianjiang ? 60 : 20)
         condition.lock()
         defer { condition.unlock() }
         while !closed && failure == nil && (signedHUID == nil || video == nil || !mediaStarted || (isZeeho && reverseControl == nil)) {
@@ -107,7 +121,7 @@ final class TailingConnection: @unchecked Sendable {
         }
         try checkLocked()
         guard let mediaSize else { throw TailingError.protocolFailure("仪表启动了视频但未协商画面尺寸") }
-        if isZeeho {
+        if isZeeho && !qianjiang {
             UserDefaults.standard.set(targetIP, forKey: TailingDiscovery.savedAddressKey)
             log("极核仪表连接地址 \(targetIP)，PXC 握手及媒体协商通过")
         }
@@ -261,6 +275,8 @@ final class TailingConnection: @unchecked Sendable {
             }
             var payload = Data()
             switch request.command {
+            case 0x10430 where qianjiang, 0x10630 where qianjiang:
+                break
             case 0x10000, 0x20000, 0x10740, 0x10040, 0x70000000:
                 break
             case 0x10690 where isZeeho, 0x10780 where isZeeho:

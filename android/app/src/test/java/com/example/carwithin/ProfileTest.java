@@ -58,4 +58,30 @@ public class ProfileTest {
         Target bound=new Target("DIRECT-9c4hTest","02:00:00:00:00:ab");
         assertFalse(bound.matches("DIRECT-9c4hOther","02:00:00:00:00:ac"));
     }
+
+    @Test public void newZeehoSizesStayBoundToTheirPresets(){
+        StreamProfile ae4i=StreamProfile.zeehoAe4i();
+        StreamProfile ae5i=StreamProfile.zeehoAe5i();
+        assertEquals(ae4i,StreamProfile.decode(ae4i.encode()));
+        assertTrue(ae4i.acceptsMediaSize(2048,968));
+        assertFalse(ae4i.acceptsMediaSize(1024,600));
+        assertTrue(ae5i.acceptsMediaSize(1024,600));
+        assertFalse(ae5i.acceptsMediaSize(1024,488));
+        assertTrue(StreamProfile.zeeho62().acceptsMediaSize(1024,488));
+    }
+
+    @Test public void koveFramesCarryEachNalInItsOwnEnvelope() throws Exception {
+        byte[] encoded = Kove450RRConnection.packetize(
+            new byte[]{0,0,0,1,0x67,17,0,0,1,0x65,34}, 0x01020304);
+        byte[] expected = {
+            (byte)0xaa,(byte)0xbb,(byte)0xcc,0,0,0,0,0,10,0,0,0,4,3,2,1,0,0,0,1,0x67,17,
+            (byte)0xaa,(byte)0xbb,(byte)0xcc,0,0,0,0,0,10,0,0,0,4,3,2,1,0,0,0,1,0x65,34
+        };
+        assertArrayEquals(expected,encoded);
+    }
+
+    @Test(expected=java.io.IOException.class)
+    public void koveRejectsAnEmptyNal() throws Exception {
+        Kove450RRConnection.packetize(new byte[]{0,0,0,1,0,0,1,0x65,1}, 0);
+    }
 }

@@ -345,15 +345,24 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     }
     private func nextChannel() {
         guard let item=peripheral,item.state == .connected else{return}
-        if let reader,reader.isNotifying {item.setNotifyValue(false,for:reader)}
-        linkIndex+=1
+        linkIndex += 1
         guard links.indices.contains(linkIndex) else{failConnection("所有候选通道均未收到有效 \(selectedFamily.shortName) 数据，请核对板型、登录信息或结束其他 App 连接", phase: .needsFamily);return}
-        writer=links[linkIndex].writer;reader=links[linkIndex].reader
+        let next = links[linkIndex]
+        if let reader, reader !== next.reader, reader.isNotifying {
+            item.setNotifyValue(false, for: reader)
+        }
+        writer = next.writer
+        reader = next.reader
         sendQueue=[];writePending=false;sample=nil;lastValidAt=nil
         parser=BMSReadOnlyProtocol(family:selectedFamily,password:access?.password,mac:access?.mac)
         channelAt=ProcessInfo.processInfo.systemUptime
         update("正在订阅 \(selectedFamily.shortName) 候选通道 \(linkIndex+1)/\(links.count)…", phase: .subscribing)
-        item.setNotifyValue(true,for:links[linkIndex].reader)
+        if next.reader.isNotifying {
+            update("等待校验有效的 \(selectedFamily.shortName) 实时数据…", phase: .waitingForData)
+            poll()
+        } else {
+            item.setNotifyValue(true, for: next.reader)
+        }
     }
     func peripheral(_ item:CBPeripheral,didUpdateNotificationStateFor characteristic:CBCharacteristic,error:Error?) {
         guard enabled,item === peripheral,characteristic === reader else{return}
@@ -396,7 +405,12 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
             let firstTimeout=selectedFamily == .yanyang ? 30.0:selectedFamily == .jbd ? 25.0:12.0
             if now-(lastValidAt ?? channelAt)>(lastValidAt == nil ? firstTimeout:12){
                 if let error=parser.error{onLog?(error)}
-                nextChannel();return
+                if selectedFamily == .ant, lastValidAt != nil {
+                    failConnection(CWL("蚂蚁 BMS 实时数据中断，正在重连已选设备"))
+                } else {
+                    nextChannel()
+                }
+                return
             }
         } else if let connectedAt,now-connectedAt>15{failConnection("BMS 服务发现或连接超时");return}
         poll();onChange?()

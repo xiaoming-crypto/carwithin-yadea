@@ -1,6 +1,8 @@
 # 源码构建说明 / Build from source
 
-本候选对应 CarWithin **1.0.6（18）**。应用版本与构建号仅来自 `App/Info.plist`。
+## iOS
+
+公开 iOS 版本 **1.0.7（构建 19）** 对应 `v1.0.7` 标签。应用版本与构建号来自 `App/Info.plist`。 [iOS 源码标签](https://github.com/xmz28/CarWithin/tree/v1.0.7) · [iOS 发布与源码附件](https://github.com/xmz28/CarWithin/releases/tag/v1.0.7)
 
 需要 Xcode，最低部署目标为 iOS/iPadOS 16.0。项目包含中英文界面资源、浏览器接收页、支持名单资源及完整第三方许可。请从同一版本的标签或源码附件构建，不混用其他版本的 Swift 文件和资源。
 
@@ -20,3 +22,7 @@ English: use the same source revision and bundled resources. Run the commands ab
 The combined distribution is AGPL-3.0-only. See `LICENSE`, `THIRD_PARTY_NOTICES.txt`, `LICENSES`, `ThirdParty`, `App/KCP-LICENSE.txt` and `App/ANTBMS-LICENSE.txt`.
 
 Public unsigned builds must specify PRODUCT_BUNDLE_IDENTIFIER=com.hanlinzhou.SameDeviceCarPlayPoC. The maintainer device build uses com.xmz28.SameDeviceCarPlayPoC independently; App/Info.plist remains the sole version source.
+
+## Android
+
+公开 Android 版本 **1.0.7（构建 3）** 对应 `android-v1.0.7` 标签。复现 APK 时，打开该标签或源码 ZIP 中的 `android/` 项目。 [Android 构建说明](android/README.md#从源码构建) · [Android 对应源码](https://github.com/xmz28/CarWithin/tree/android-v1.0.7/android) · [源码 ZIP](https://github.com/xmz28/CarWithin/releases/download/android-v1.0.7/CarWithin-Android-1.0.7-source.zip)

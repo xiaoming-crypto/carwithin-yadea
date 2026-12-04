@@ -49,7 +49,7 @@ struct SupporterDirectory: Codable {
             Contributor(name: "飞扬大大", contribution: "极核 AE4i Pro+ 6.2 寸适配与实车测试", category: "code", github: "F31C-73BD"),
             Contributor(name: "ZaNgVVB", contribution: "九号 4.3 寸蓝牙配对与自动唤醒适配", category: "code", github: "ZaNgVVB"),
             Contributor(name: "Margele", contribution: "九号本机车辆配对与自动导航的原始实现", category: "code", github: "Margele"),
-            Contributor(name: "chang797", contribution: "九号 4.3 寸心跳校验与失联停发", category: "code", github: "chang797"),
+            Contributor(name: "chang797", contribution: "九号发帧、首帧重试与 ANT 重连", category: "code", github: "chang797"),
             Contributor(name: "idkdnsnsjs", contribution: "自定义 CarPlay 显示区域", category: "code", github: "idkdnsnsjs"),
             Contributor(name: "windinvade", contribution: "张雪 500RR 25／26 款实验预设", category: "code", github: "windinvade"),
             Contributor(name: "ajian862813451", contribution: "ANT BMS 容量显示与极核实车测试", category: "code", github: "ajian862813451"),
@@ -57,7 +57,14 @@ struct SupporterDirectory: Codable {
             Contributor(name: "gan-jibamao", contribution: "本田 NS125LA iOS 适配与实车测试", category: "code", github: "gan-jibamao"),
             Contributor(name: "zs1211", contribution: "本田 NS125LA 协议资料", category: "research", github: "zs1211"),
             Contributor(name: "DavidPisces", contribution: "画中画关闭后重开与恢复修复", category: "code", github: "DavidPisces"),
-            Contributor(name: "圖圖🚗📱", contribution: "首驱仪表适配与实车测试", category: "test")
+            Contributor(name: "圖圖🚗📱", contribution: "首驱仪表适配与实车测试", category: "test"),
+            Contributor(name: "lnuygah", contribution: "本田 NS150GX（25 款）适配与实车测试", category: "code", github: "lnuygah"),
+            Contributor(name: "CoolTian20", contribution: "赛科龙 RT150E 竖屏档位", category: "code", github: "CoolTian20"),
+            Contributor(name: "shado1111w", contribution: "极核 AE5i Pro 6.2 寸档位", category: "code", github: "shado1111w"),
+            Contributor(name: "xxjtong", contribution: "凯越 800X 硬汉仪表适配源码与实车测试", category: "code", github: "xxjtong"),
+            Contributor(name: "qwer2y", contribution: "凯越 450RR 曼岛Ⅱ H.264 适配与实车测试", category: "code", github: "qwer2y"),
+            Contributor(name: "jm9h5z47tm-dev", contribution: "极核 AE4i Pro+ 档位握手修复与实车测试", category: "code", github: "jm9h5z47tm-dev"),
+            Contributor(name: "Leon", contribution: "提供 10 个实验仪表档位的适配源码", category: "code")
         ]
         return bundled + contributors.filter { person in
             !bundled.contains { $0.name == person.name || (person.github != nil && $0.github == person.github) }

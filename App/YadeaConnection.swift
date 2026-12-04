@@ -35,6 +35,40 @@ final class YadeaConnection: @unchecked Sendable {
         self.packetBuffer.reserveCapacity(1500)
     }
 
+    /// 同 /24 网段的默认网关（`x.y.z.1`）；保持独立实现，避免测试目标额外耦合 `PxcConnection`。
+    static func ipv4Gateway(for localIP: String) -> String? {
+        let parts = localIP.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return nil }
+        let octets = parts.compactMap { UInt8($0) }
+        guard octets.count == 4 else { return nil }
+        return "\(octets[0]).\(octets[1]).\(octets[2]).1"
+    }
+
+    static func sameIPv4Slash24(_ lhs: String, _ rhs: String) -> Bool {
+        let leftParts = lhs.split(separator: ".", omittingEmptySubsequences: false)
+        let rightParts = rhs.split(separator: ".", omittingEmptySubsequences: false)
+        guard leftParts.count == 4, rightParts.count == 4 else { return false }
+        let leftOctets = leftParts.compactMap { UInt8($0) }
+        let rightOctets = rightParts.compactMap { UInt8($0) }
+        guard leftOctets.count == 4, rightOctets.count == 4 else { return false }
+        return leftOctets[0] == rightOctets[0] && leftOctets[1] == rightOctets[1] && leftOctets[2] == rightOctets[2]
+    }
+
+    /// 前台轻量探测雅迪仪表 TCP 8888 控制口是否可达，且要求处于同一 /24 网段（防止误连家庭路由器）。
+    static func verifyInstrument(localIP: String, targetIP: String, port: UInt16 = YadeaProtocol.controlPort) -> Bool {
+        guard !localIP.isEmpty else { return false }
+        let target = targetIP.isEmpty ? (ipv4Gateway(for: localIP) ?? YadeaProtocol.defaultTarget) : targetIP
+        guard sameIPv4Slash24(localIP, target) else { return false }
+        do {
+            let socket = try TailingSocket.create()
+            defer { socket.close() }
+            try socket.connect(localIP: localIP, remoteIP: target, port: port, timeout: 0.6)
+            return true
+        } catch {
+            return false
+        }
+    }
+
     /// 返回仪表给出的完整画布参数（宽、高、格式、能力、最大 FPS）。
     func start(local: String, target: String) throws -> YadeaProtocol.Canvas {
         let host = target.isEmpty ? YadeaProtocol.defaultTarget : target

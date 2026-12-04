@@ -14,12 +14,15 @@ internal object AndroidUpdates {
     private const val API = "https://api.github.com/repos/xmz28/CarWithin/releases"
     private const val MANIFEST = "update.json"
     private const val DAY = 24 * 60 * 60 * 1000L
-    private const val RETRY = 15 * 60 * 1000L
-    private val safeTag = Regex("v[0-9]+(?:\\.[0-9]+){1,2}")
+    private val safeTag = Regex("(?:android-)?v[0-9]+(?:\\.[0-9]+){1,2}")
+    private val safeVersion = Regex("[0-9]+(?:\\.[0-9]+){1,2}")
     private val safeApk = Regex("[a-zA-Z0-9._-]+\\.apk")
     private val digest = Regex("[a-fA-F0-9]{64}")
 
-    data class Release(val tag: String, val name: String, val notes: String) {
+    data class Release(
+        val tag: String, val name: String, val notes: String, val published: String,
+        val apkSize: Long?, val hasManifest: Boolean,
+    ) {
         val url get() = "$REPO/releases/tag/$tag"
     }
 
@@ -30,50 +33,88 @@ internal object AndroidUpdates {
         val minSdk: Int,
         val notes: String,
         val download: String,
+        val size: Long,
+        val sha256: String,
     )
 
     private data class Candidate(val release: Release, val assets: JSONArray, val published: String)
 
     fun isDue(context: Context): Boolean {
-        val next = context.getSharedPreferences("android_updates", Context.MODE_PRIVATE).getLong("next_check", 0)
+        val prefs = context.getSharedPreferences("android_updates", Context.MODE_PRIVATE)
+        val previous = prefs.getLong("last_check", 0)
         val now = System.currentTimeMillis()
-        return next <= now || next - now > DAY
+        return now >= prefs.getLong("snoozed_until", 0) && (now < previous || now - previous >= DAY)
     }
 
-    fun markChecked(context: Context, success: Boolean) {
+    fun markChecked(context: Context) {
         context.getSharedPreferences("android_updates", Context.MODE_PRIVATE).edit()
-            .putLong("next_check", System.currentTimeMillis() + if (success) DAY else RETRY)
+            .putLong("last_check", System.currentTimeMillis())
             .apply()
     }
 
+    fun isIgnored(context: Context, build: Int) =
+        context.getSharedPreferences("android_updates", Context.MODE_PRIVATE).getInt("ignored_build", -1) == build
+
+    fun ignore(context: Context, build: Int) =
+        context.getSharedPreferences("android_updates", Context.MODE_PRIVATE).edit().putInt("ignored_build", build).apply()
+
+    fun snooze(context: Context) =
+        context.getSharedPreferences("android_updates", Context.MODE_PRIVATE).edit()
+            .putLong("snoozed_until", System.currentTimeMillis() + DAY).apply()
+
     suspend fun history(): List<Release> = withContext(Dispatchers.IO) {
-        candidates().map { it.release }
+        val releases = candidates(includeLegacy = true).map { it.release }
+        val tags = releases.map { it.tag }.toSet()
+        releases.filter { it.tag.startsWith("android-") || "android-${it.tag}" !in tags }
+    }
+
+    suspend fun details(release: Release): Update = withContext(Dispatchers.IO) {
+        val entry = JSONObject(read("$API/tags/${release.tag}", 1024 * 1024))
+        val candidate = checkNotNull(candidate(entry)) { "此版本没有可校验的 Android 安装包" }
+        check(candidate.release.tag == release.tag) { "发布标签不一致" }
+        metadata(candidate)
     }
 
     suspend fun inspect(): Update? = withContext(Dispatchers.IO) {
-        val latest = JSONObject(read("$API/latest", 1024 * 1024))
-        candidate(latest)?.let(::metadata)
+        var firstFailure: Exception? = null
+        val updates = candidates().mapNotNull { entry ->
+            try {
+                metadata(entry)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (firstFailure == null) firstFailure = error
+                null
+            }
+        }
+        updates.maxWithOrNull(compareBy<Update> { it.build }.thenBy { it.release.tag.startsWith("android-") })
+            ?: firstFailure?.let { throw it }
     }
 
-    private fun candidates(): List<Candidate> {
+    private fun candidates(includeLegacy: Boolean = false): List<Candidate> {
         val result = mutableListOf<Candidate>()
         for (page in 1..5) {
             val values = JSONArray(read("$API?per_page=30&page=$page", 4 * 1024 * 1024))
             for (index in 0 until values.length()) {
-                candidate(values.getJSONObject(index))?.let(result::add)
+                candidate(values.getJSONObject(index), includeLegacy)?.let(result::add)
             }
             if (values.length() < 30) break
         }
         return result.sortedByDescending { it.published }
     }
 
-    private fun candidate(entry: JSONObject): Candidate? {
+    private fun candidate(entry: JSONObject, includeLegacy: Boolean = false): Candidate? {
         val tag = entry.getString("tag_name")
         if (entry.optBoolean("draft") || entry.optBoolean("prerelease") || !safeTag.matches(tag)) return null
         val assets = entry.optJSONArray("assets") ?: return null
-        val manifest = assets.asset(MANIFEST) ?: return null
-        return Candidate(Release(tag, entry.optString("name", tag), entry.optString("body")),
-            assets, maxOf(entry.optString("published_at"), manifest.optString("created_at")))
+        val manifest = assets.asset(MANIFEST)
+        val apk = assets.asset("CarWithin-Android-${tag.substringAfter('v')}.apk")
+        if (manifest == null && !(includeLegacy && tag.startsWith("android-") && apk != null)) return null
+        val published = entry.optString("published_at").takeUnless { it == "null" }.orEmpty()
+        val title = entry.optString("name").takeUnless { it.isBlank() || it == "null" } ?: tag
+        return Candidate(Release(tag, title, entry.optString("body").takeUnless { it == "null" }.orEmpty(),
+            published, apk?.optLong("size")?.takeIf { it > 0 }, manifest != null),
+            assets, maxOf(published, manifest?.optString("created_at").orEmpty()))
     }
 
     private fun metadata(candidate: Candidate): Update {
@@ -89,7 +130,10 @@ internal object AndroidUpdates {
         val minSdk = json.optInt("minSdk", 26)
         val apk = json.getString("apkName")
         val sha256 = json.getString("sha256")
-        check(tag == "v$version" &&
+        val declaredTag = json.optString("releaseTag")
+        val matchesTag = if (tag.startsWith("android-")) tag == "android-v$version"
+            else tag == "v$version" || declaredTag == tag
+        check(safeVersion.matches(version) && matchesTag && (declaredTag.isEmpty() || declaredTag == tag) &&
             build > 0 && minSdk >= 26 && safeApk.matches(apk) && digest.matches(sha256)
         ) { "Android 更新清单内容无效" }
         val download = "$REPO/releases/download/$tag/$apk"
@@ -99,7 +143,7 @@ internal object AndroidUpdates {
         check(asset.getString("browser_download_url") == download && size > 0 && (!json.has("size") || json.getLong("size") == size) &&
             (assetDigest.isBlank() || assetDigest == "null" || assetDigest.equals("sha256:$sha256", true))
         ) { "APK 附件与更新清单不一致" }
-        return Update(candidate.release, version, build, minSdk, json.optString("notes"), download)
+        return Update(candidate.release, version, build, minSdk, json.optString("notes"), download, size, sha256)
     }
 
     private fun JSONArray.asset(name: String): JSONObject? =

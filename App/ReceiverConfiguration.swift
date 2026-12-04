@@ -28,6 +28,7 @@ struct ReceiverConfiguration {
     var carLifeAddress: String?
     var zeehoAddress: String?
     var zeehoAutomaticAddress = false
+    var zeehoQianjiang = false
     var zeehoProfile: TailingDisplayProfile = .zeeho62
     var zeehoFrameRate: ZeehoFrameRate = .fps25
     var zeehoVideoMode: ZeehoVideoMode = .transcode
@@ -188,7 +189,7 @@ struct ReceiverConfiguration {
             }
         }
         if let profile = motorcycleProfile {
-            if profile.transport == .erya && (eryaVideoPort == 0 || eryaControlPort == 0 || eryaVideoPort == eryaControlPort) {
+            if profile.usesEryaPorts && (eryaVideoPort == 0 || eryaControlPort == 0 || eryaVideoPort == eryaControlPort) {
                 throw ConfigurationError(CWL("请输入 1–65535 范围内的不同画面和控制端口。"))
             }
             if let ip = motorcycleAddress, !ip.isEmpty {

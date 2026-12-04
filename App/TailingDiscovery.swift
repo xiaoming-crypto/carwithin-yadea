@@ -76,6 +76,12 @@ enum TailingDiscovery {
         return nil
     }
 
+    static func autoStartCandidates(localIP: String) -> [String] {
+        guard let mask = netmask(localIP: localIP) else { return [] }
+        return Array(candidates(localIP: localIP, netmask: mask,
+                                previousIP: UserDefaults.standard.string(forKey: savedAddressKey)).prefix(2))
+    }
+
     static func connect(localIP: String, port: UInt16,
                         track: @escaping (TailingSocket) throws -> TailingSocket,
                         check: @escaping () throws -> Void) throws -> (address: String, socket: TailingSocket) {
