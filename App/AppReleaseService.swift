@@ -168,7 +168,7 @@ enum ReleaseError: LocalizedError {
         case .missingMetadata: return CWL("当前公开版本尚未提供 ios-update.json，请在 GitHub 查看发布记录。")
         case .invalid: return CWL("版本信息无效，请查看 GitHub 发布记录。")
         case .authRequired:
-            return CWL("当前更新源为私有仓库，需要只读 GitHub 令牌。请在 GitHub Secrets 配置 OTA_GITHUB_TOKEN，或在「关于 → 私有仓库 OTA 令牌」中填入。")
+            return CWL("暂未找到公开版本；若更新源为私有仓库，请在 GitHub Secrets 配置 OTA_GITHUB_TOKEN，或在「关于 → 私有仓库 OTA 令牌」中填入。")
         case .response(let status) where status == 403 || status == 429:
             return CWL("GitHub 暂时限制了请求，请稍后重试。")
         case .response(let status): return CWL("服务器返回 {1}，请稍后重试。", [String(describing: status)])

@@ -116,7 +116,7 @@ jobs:
             /usr/libexec/PlistBuddy -c "Set :CarWithinOTAToken ${OTA_GITHUB_TOKEN}" App/Info.plist
             OTA_STATUS="已内置私有仓库只读令牌（支持 App 内 OTA）"
           else
-            OTA_STATUS="未内置（可在 App「关于 → 私有仓库 OTA 令牌」填写，或配置 OTA_GITHUB_TOKEN Secret）"
+            OTA_STATUS="公开仓库免令牌直连（若仓库为私有，可配置 OTA_GITHUB_TOKEN 或在 App 内填写）"
           fi
           echo "OTA_STATUS=${OTA_STATUS}" >> "$GITHUB_ENV"
 

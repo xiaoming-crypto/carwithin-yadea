@@ -41,13 +41,31 @@ jobs:
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config merge.ours.driver true
 
-          if git merge --no-edit upstream/main; then
+          PROTECTED_FILES=("README.md")
+          git merge --no-commit --no-ff upstream/main || true
+
+          if [ ! -f .git/MERGE_HEAD ]; then
+            echo "::error::git merge failed to start."
+            echo "merged=false" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+          for f in "${PROTECTED_FILES[@]}"; do
+            if git cat-file -e "HEAD:${f}" 2>/dev/null; then
+              git checkout HEAD -- "$f"
+              git add "$f"
+            fi
+          done
+
+          CONFLICTS=$(git diff --name-only --diff-filter=U || true)
+          if [ -z "$CONFLICTS" ]; then
+            git commit --no-edit
             git push origin main
-            echo "Successfully merged upstream/main (${AHEAD} commit(s)) into main."
+            echo "Successfully merged upstream/main (${AHEAD} commit(s)) into main while preserving custom README.md."
             echo "merged=true" >> "$GITHUB_OUTPUT"
           else
-            CONFLICTS=$(git diff --name-only --diff-filter=U || true)
             COMMITS=$(git log --oneline HEAD..upstream/main | head -n 30 || true)
             git merge --abort || true
             echo "merged=false" >> "$GITHUB_OUTPUT"
