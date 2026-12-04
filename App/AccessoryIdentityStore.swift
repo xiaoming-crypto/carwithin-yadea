@@ -9,12 +9,16 @@ enum AccessoryIdentityStore {
     private static let leafAccount = "leaf-certificate"
     private static let keyTag = Data("local.tds.carkit.mfi-identity.private-key".utf8)
     private static let maximumIdentityFileSize = 65_536
+    private static let migrationLock = NSLock()
+    private static var migratedAccessibility = false
 
     static func load() throws -> AccessoryIdentity {
         let chain = try readData(account: chainAccount)
         let leaf = try readData(account: leafAccount)
         let key = try readPrivateKey()
-        return try AccessoryIdentity(certificateChain: chain, leafCertificate: leaf, privateKey: key)
+        let identity = try AccessoryIdentity(certificateChain: chain, leafCertificate: leaf, privateKey: key)
+        migrateAccessibilityIfNeeded()
+        return identity
     }
 
     /// Loads an MFi identity bundled inside the app (certificate.p7b, leaf.cer, private.x963).
@@ -100,7 +104,7 @@ enum AccessoryIdentityStore {
         }
         SecItemDelete(privateKeyQuery() as CFDictionary)
         var query = privateKeyQuery()
-        query[kSecAttrAccessible] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        query[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         query[kSecValueRef] = key
         try requireSuccess(SecItemAdd(query as CFDictionary, nil))
     }
@@ -121,9 +125,23 @@ enum AccessoryIdentityStore {
         let base = dataQuery(account: account)
         SecItemDelete(base as CFDictionary)
         var query = base
-        query[kSecAttrAccessible] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        query[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         query[kSecValueData] = data
         try requireSuccess(SecItemAdd(query as CFDictionary, nil))
+    }
+
+    private static func migrateAccessibilityIfNeeded() {
+        migrationLock.lock()
+        let alreadyMigrated = migratedAccessibility
+        if !alreadyMigrated { migratedAccessibility = true }
+        migrationLock.unlock()
+        guard !alreadyMigrated else { return }
+
+        let update: [CFString: Any] = [kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        _ = SecItemUpdate(privateKeyQuery() as CFDictionary, update as CFDictionary)
+        for account in [chainAccount, leafAccount] {
+            _ = SecItemUpdate(dataQuery(account: account) as CFDictionary, update as CFDictionary)
+        }
     }
 
     private static func readData(account: String) throws -> Data {

@@ -16,12 +16,10 @@ struct OpenCarWithinIntent: AppIntent {
 @available(iOS 16.0, *)
 struct StartCarWithinProjectionIntent: AppIntent {
     static let title: LocalizedStringResource = "启动 CarWithin 投屏"
-    static let openAppWhenRun = true
+    static let openAppWhenRun = false
 
     func perform() async throws -> some IntentResult {
-        await MainActor.run {
-            AppDelegate.dispatchProjectionCommand("start")
-        }
+        await AppDelegate.runBackgroundProjectionCommand("start")
         return .result()
     }
 }
@@ -32,9 +30,7 @@ struct StopCarWithinProjectionIntent: AppIntent {
     static let openAppWhenRun = false
 
     func perform() async throws -> some IntentResult {
-        await MainActor.run {
-            AppDelegate.dispatchProjectionCommand("stop")
-        }
+        await AppDelegate.runBackgroundProjectionCommand("stop")
         return .result()
     }
 }
@@ -44,6 +40,59 @@ struct StopCarWithinProjectionIntent: AppIntent {
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     static let projectionCommandNotification = Notification.Name("CarWithin.ProjectionCommand")
     @MainActor static var pendingIntentCommand: String?
+    @MainActor static var sharedReceiverController: ReceiverViewController?
+    @MainActor private static var intentBackgroundTask: UIBackgroundTaskIdentifier = .invalid
+
+    @MainActor
+    static func ensureReceiverController() -> ReceiverViewController {
+        if let existing = sharedReceiverController {
+            return existing
+        }
+        let controller = ReceiverViewController()
+        controller.loadViewIfNeeded()
+        sharedReceiverController = controller
+        return controller
+    }
+
+    @MainActor
+    private static func beginIntentBackgroundTask() {
+        endIntentBackgroundTask()
+        intentBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "CarWithin.IntentStart") {
+            Task { @MainActor in
+                endIntentBackgroundTask()
+            }
+        }
+    }
+
+    @MainActor
+    private static func endIntentBackgroundTask() {
+        guard intentBackgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(intentBackgroundTask)
+        intentBackgroundTask = .invalid
+    }
+
+    @MainActor
+    static func runBackgroundProjectionCommand(_ command: String) async {
+        if command == "stop" {
+            sharedReceiverController?.handleBackgroundProjectionCommand("stop")
+            return
+        }
+        guard command == "start" else { return }
+        let controller = ensureReceiverController()
+        beginIntentBackgroundTask()
+        defer { endIntentBackgroundTask() }
+        controller.handleBackgroundProjectionCommand("start")
+        if UIApplication.shared.applicationState != .active {
+            for step in 0..<50 {
+                if !controller.isProjectionRunningOrWaiting { break }
+                if step % 3 == 0 {
+                    controller.retryBackgroundKeepAliveIfNeeded()
+                }
+                if controller.isBackgroundProjectionEstablished { break }
+                try? await Task.sleep(nanoseconds: 300_000_000)
+            }
+        }
+    }
 
     @MainActor
     static func dispatchProjectionCommand(_ command: String) {
@@ -70,16 +119,22 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: scene)
-        let controller = ReceiverViewController()
+        let controller = AppDelegate.ensureReceiverController()
         receiverController = controller
-        let navigation = UINavigationController(rootViewController: controller)
-        let appearance = UINavigationBarAppearance()
-        appearance.configureWithDefaultBackground()
-        appearance.titleTextAttributes = [.foregroundColor: UIColor.label]
-        navigation.navigationBar.standardAppearance = appearance
-        navigation.navigationBar.scrollEdgeAppearance = appearance
-        navigation.navigationBar.tintColor = .systemBlue
-        window.rootViewController = navigation
+        let rootController: UIViewController
+        if let existing = controller.navigationController {
+            rootController = existing
+        } else {
+            let navigation = UINavigationController(rootViewController: controller)
+            let appearance = UINavigationBarAppearance()
+            appearance.configureWithDefaultBackground()
+            appearance.titleTextAttributes = [.foregroundColor: UIColor.label]
+            navigation.navigationBar.standardAppearance = appearance
+            navigation.navigationBar.scrollEdgeAppearance = appearance
+            navigation.navigationBar.tintColor = .systemBlue
+            rootController = navigation
+        }
+        window.rootViewController = rootController
         window.makeKeyAndVisible()
         self.window = window
         if let url = connectionOptions.urlContexts.first?.url { controller.handleProjectionURL(url) }

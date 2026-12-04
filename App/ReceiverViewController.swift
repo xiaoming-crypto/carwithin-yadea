@@ -527,6 +527,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var launchedTransportTest = false
     private enum ProjectionCommand { case start, stop }
     private var pendingProjectionCommand: ProjectionCommand?
+    private var allowBackgroundNetworkStartup = false
+    private var controlConnectedInSession = false
     #if os(iOS) && !targetEnvironment(macCatalyst)
     private var projectionActivity: (any Sendable)?
     private var projectionActivityTask: Task<Void, Never>?
@@ -562,6 +564,58 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         case .stop:
             pendingRestartReason = nil
             stop()
+        }
+    }
+
+    @MainActor var isProjectionRunningOrWaiting: Bool {
+        running || waitingForNetwork
+    }
+
+    @MainActor var isBackgroundProjectionEstablished: Bool {
+        running && !waitingForNetwork && controlConnectedInSession && (!keepAliveSwitch.isOn || keepAlive.isRunning)
+    }
+
+    @MainActor
+    func retryBackgroundKeepAliveIfNeeded() {
+        guard running, keepAliveSwitch.isOn, !keepAlive.isRunning else { return }
+        if keepAlive.start() {
+            log(CWL("后台保持在后台启动期间重试成功"))
+        }
+    }
+
+    @MainActor
+    func handleBackgroundProjectionCommand(_ command: String) {
+        loadViewIfNeeded()
+        if command == "stop" {
+            allowBackgroundNetworkStartup = false
+            pendingRestartReason = nil
+            stop()
+            return
+        }
+        guard command == "start" else { return }
+        let appStateText = UIApplication.shared.applicationState == .active ? CWL("前台") : CWL("后台/锁屏")
+        log(CWL("收到快捷指令：启动 CarWithin 投屏（应用状态：{1}）", [appStateText]))
+        guard !running, !waitingForNetwork else { return }
+        if identity == nil {
+            loadIdentity()
+            if identity == nil {
+                log(CWL("锁屏后台启动失败：无法读取 MFi 身份。请先解锁手机打开一次 CarWithin 完成钥匙串权限迁移，或检查身份导入。"))
+                return
+            }
+        }
+        if (passwordField.text ?? "").isEmpty {
+            passwordLoadedForSSID = nil
+            loadWiFiPassword()
+        }
+        allowBackgroundNetworkStartup = true
+        if presentedViewController != nil { dismiss(animated: false) }
+        instrumentAutoStartSuppressed = nil
+        modeControl.selectedSegmentIndex = 1
+        modeChanged()
+        toggleReceiver()
+        if !running, !waitingForNetwork {
+            allowBackgroundNetworkStartup = false
+            endProjectionActivity()
         }
     }
 
@@ -937,7 +991,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             stack.widthAnchor.constraint(lessThanOrEqualToConstant: 720)
         ])
         receiver.onLog = { [weak self] in self?.log($0) }; bluetooth.onLog = { [weak self] in self?.log($0) }
-        receiver.onControlConnected = { [weak self] in self?.sameDevice.didConnectControl() }
+        receiver.onControlConnected = { [weak self] in
+            self?.controlConnectedInSession = true
+            self?.sameDevice.didConnectControl()
+        }
         receiver.onFirstBrowserVideo = { [weak self] in
             guard let self, self.running, self.outputMode == .browser, self.browserBackgroundRecovery != .ready else { return }
             self.browserBackgroundRecovery = .ready
@@ -1855,7 +1912,16 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private func saveSettings(_ config: ReceiverConfiguration) -> Bool {
         let saveWiFi = needsNetworkDetails
         do { if saveWiFi { try WiFiCredentials.save(config.password, for: config.ssid) } }
-        catch { statusLabel.text = CWL("无法安全保存 Wi-Fi 密码，请重试。"); return false }
+        catch {
+            let nsError = error as NSError
+            if UIApplication.shared.applicationState == .background,
+               nsError.domain == NSOSStatusErrorDomain,
+               nsError.code == Int(errSecInteractionNotAllowed) {
+                log(CWL("锁屏状态下暂无法更新钥匙串中的 Wi-Fi 密码，继续使用当前配置启动"))
+            } else {
+                statusLabel.text = CWL("无法安全保存 Wi-Fi 密码，请重试。"); return false
+            }
+        }
         if saveWiFi {
             passwordStatus.text = WiFiCredentials.savedMessage(for: config.ssid)
             UserDefaults.standard.set(config.ssid, forKey: "wifiSSID")
@@ -2029,6 +2095,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             // Waiting until willResignActive can fail to acquire an audio session on CarAudio.
             if keepAliveSwitch.isOn { keepAlive.start() }
             view.endEditing(true)
+            controlConnectedInSession = false
+            allowBackgroundNetworkStartup = false
             running = true; modeControl.isEnabled = false; setEditing(false)
             antBMS.recordingVehicleName = headUnitOutput.selectedTitle
             antBMS.setReceiving(true)
@@ -2192,7 +2260,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 guard !Task.isCancelled, let self else { return }
                 let address = self.localCarPlayAddress
-                if let address, address == candidate, UIApplication.shared.applicationState == .active {
+                if let address, address == candidate,
+                   (UIApplication.shared.applicationState == .active || self.allowBackgroundNetworkStartup) {
                     self.waitingForNetwork = false
                     self.modeControl.isEnabled = true
                     self.setEditing(true)
@@ -2251,6 +2320,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         networkStartupTask?.cancel()
         networkStartupTask = nil
         waitingForNetwork = false
+        allowBackgroundNetworkStartup = false
+        controlConnectedInSession = false
         clearStartupHint()
         airPlayReady = false
         airPlayItemObservation = nil
@@ -4020,11 +4091,11 @@ extension ReceiverViewController {
     private func yadeaAutoConnectGuidePage() -> SettingsPageController {
         page(CWL("雅迪无感连接设置")) { [unowned self] in
             [
-                SettingsSection(CWL("步骤 1：连上雅迪 Wi-Fi 自动开投"), footer: CWL("iOS 规定 App 在彻底挂起后不能自行监听 Wi-Fi 变化唤醒，但可以通过系统「快捷指令自动化」在连上车机 Wi-Fi 时自动拉起 CarWithin 并直接开始投屏。建议同时开启「后台保持」，中途离车断连后再上车无需再点屏幕即可后台静默自动重连。"), [
+                SettingsSection(CWL("步骤 1：连上雅迪 Wi-Fi 自动开投"), footer: CWL("已支持锁屏后台直接启动投屏（无需解锁打开 App 界面）。请确保已在系统「设置 → 通用 → 车载 CarPlay → CarWithin」开启「锁定时允许使用 CarPlay」，并开启本 App「后台保持」。更新后首次请先在解锁状态下打开一次 CarWithin，以自动升级钥匙串后台读取权限。"), [
                     .guide(CWL("1. 创建无线局域网自动化"), icon: ("wifi", .systemBlue),
                            CWL("打开 iPhone「快捷指令 → 自动化 → +」，选择「无线局域网」，点击「选取」并勾选雅迪仪表热点（如 YD…ICM），保持「加入时」触发，选择「立即运行」并关闭「运行时通知」。")),
                     .guide(CWL("2. 添加启动投屏操作"), icon: ("play.circle.fill", .systemGreen),
-                           CWL("点「下一步 → 新建空白自动化」，搜索并添加「启动 CarWithin 投屏」动作（或「打开 URL」填 carwithin://start），点击完成。")),
+                           CWL("点「下一步 → 新建空白自动化」，搜索并添加「启动 CarWithin 投屏」动作（推荐，支持锁屏后台无感启动；请勿用打开 URL），点击完成。")),
                     .guide(CWL("3. 可选：下车断开自动停止"), icon: ("stop.circle", .systemOrange),
                            CWL("如需离车后自动省电停止，可再建一条自动化：同样选雅迪热点并改选「离开时」立即运行，添加「停止 CarWithin 投屏」。如果习惯中途短暂离车再回车免解锁自动恢复，则无需创建停止自动化（App 会在后台静默等待热点重新连上）。")),
                     .externalLink(CWL("打开快捷指令"), icon: ("arrow.up.forward.app", .systemIndigo)) { [weak self] in

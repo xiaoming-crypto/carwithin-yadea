@@ -140,7 +140,6 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             ONLY_ACTIVE_ARCH=NO \
-            PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
             build > build/xcodebuild.log 2>&1
           rc=$?
           set -e
@@ -163,6 +162,21 @@ jobs:
 
           VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist")
           BUILD_NUM=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist")
+
+          ACTUAL_APP_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist")
+          if [ "$ACTUAL_APP_ID" != "$BUNDLE_ID" ]; then
+            echo "::error::Unexpected main app CFBundleIdentifier: $ACTUAL_APP_ID (expected $BUNDLE_ID)"
+            exit 1
+          fi
+          WIDGET_PLIST="$APP/PlugIns/ProjectionWidget.appex/Info.plist"
+          if [ -f "$WIDGET_PLIST" ]; then
+            ACTUAL_WIDGET_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$WIDGET_PLIST")
+            EXPECTED_WIDGET_ID="${BUNDLE_ID}.ProjectionWidget"
+            if [ "$ACTUAL_WIDGET_ID" != "$EXPECTED_WIDGET_ID" ]; then
+              echo "::error::Unexpected widget CFBundleIdentifier: $ACTUAL_WIDGET_ID (expected $EXPECTED_WIDGET_ID)"
+              exit 1
+            fi
+          fi
           MIN_OS=$(/usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "$APP/Info.plist" 2>/dev/null || echo "16.0")
           SHORT_SHA="${GITHUB_SHA::7}"
           TAG="v${VERSION}-b${BUILD_NUM}"
