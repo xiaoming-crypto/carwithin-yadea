@@ -27,7 +27,7 @@ final class ThinkerRideBLE {
 }
 @main struct MotorcycleProtocolTests {
     static func main() throws {
-        try expect(MotorcycleProfile.allCases.count == 33, "profile list")
+        try expect(MotorcycleProfile.allCases.count == 34, "profile list")
         let honda = MotorcycleProfile.ns150la.pxcProfile
         try expect(honda.pxcVariant == .ns150la && honda.discoversEasyConn, "NS150LA uses its EasyConn variant")
         let ns150gx = MotorcycleProfile.ns150gx25.pxcProfile
