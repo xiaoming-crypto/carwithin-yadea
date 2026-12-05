@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal data class BatteryVoltage(val second: Long, val low: Double, val high: Double, val latest: Double, val gap: Boolean)
+internal data class BatteryVoltage(val second: Long, val low: Double, val high: Double, val latest: Double, val gap: Boolean, val endMs: Long = second * 1000, val startMs: Long = second * 1000)
 
 internal data class BatteryRide(
     val start: Long, val vehicle: String, val device: String, val duration: Long = 0,
@@ -15,7 +15,7 @@ internal data class BatteryRide(
     val firstCharge: Int? = null, val charge: Int? = null, val low: Double? = null, val high: Double? = null,
     val points: List<BatteryVoltage> = emptyList(),
     val peakAmps: Double? = null, val peakWatts: Double? = null, val maxTemperature: Double? = null,
-    val maxDelta: Double? = null,
+    val maxDelta: Double? = null, val batteryId: String? = null,
 ) {
     fun sample(reading: BmsReading, elapsed: Long, previous: Long?): BatteryRide {
         val interval = previous?.let { elapsed - it }?.takeIf { it in 1..5000 }
@@ -24,8 +24,8 @@ internal data class BatteryRide(
         val trend = when {
             volts == null -> points
             last != null && interval != null && elapsed / 5000 == last.second / 5 ->
-                points.dropLast(1) + last.copy(low = minOf(last.low, volts), high = maxOf(last.high, volts), latest = volts)
-            else -> (points + BatteryVoltage(elapsed / 1000, volts, volts, volts, interval == null)).takeLast(120)
+                points.dropLast(1) + last.copy(low = minOf(last.low, volts), high = maxOf(last.high, volts), latest = volts, endMs = elapsed)
+            else -> (points + BatteryVoltage(elapsed / 1000, volts, volts, volts, interval == null, elapsed, elapsed)).takeLast(120)
         }
         return copy(duration = elapsed, covered = covered + (interval ?: 0), samples = samples + 1,
             firstCharge = firstCharge ?: reading.percent, charge = reading.percent ?: charge,
@@ -36,6 +36,13 @@ internal data class BatteryRide(
     }
 
     private fun peak(before: Double?, value: Double?) = value?.let { maxOf(before ?: it, it) } ?: before
+
+    fun voltageCsv(): String = buildString {
+        append("elapsed_start_s,elapsed_end_s,minimum_voltage_v,maximum_voltage_v,latest_voltage_v,starts_segment,sample_kind\r\n")
+        for (point in points) append(String.format(java.util.Locale.ROOT,
+            "%.3f,%.3f,%.3f,%.3f,%.3f,%s,interval\r\n", point.startMs / 1000.0, point.endMs / 1000.0,
+            point.low, point.high, point.latest, point.gap))
+    }
 
     fun json() = JSONObject().apply {
         put("start", start)
@@ -53,8 +60,9 @@ internal data class BatteryRide(
         put("peakWatts", peakWatts)
         put("maxTemperature", maxTemperature)
         put("maxDelta", maxDelta)
+        put("batteryId", batteryId)
         put("points", JSONArray().apply { points.forEach {
-            put(JSONArray().put(it.second).put(it.low).put(it.high).put(it.latest).put(it.gap))
+            put(JSONArray().put(it.second).put(it.low).put(it.high).put(it.latest).put(it.gap).put(it.endMs).put(it.startMs))
         } })
     }
 
@@ -68,8 +76,8 @@ internal data class BatteryRide(
                 optDouble("low").takeIf { it.isFinite() }, optDouble("high").takeIf { it.isFinite() },
                 (0 until trend.length()).map { i ->
                     val p = trend.getJSONArray(i)
-                    BatteryVoltage(p.getLong(0), p.getDouble(1), p.getDouble(2), p.getDouble(3), p.getBoolean(4))
-                }, decimal("peakAmps"), decimal("peakWatts"), decimal("maxTemperature"), decimal("maxDelta"))
+                    BatteryVoltage(p.getLong(0), p.getDouble(1), p.getDouble(2), p.getDouble(3), p.getBoolean(4), p.optLong(5, p.getLong(0) * 1000), p.optLong(6, p.getLong(0) * 1000))
+                }, decimal("peakAmps"), decimal("peakWatts"), decimal("maxTemperature"), decimal("maxDelta"), optString("batteryId").takeIf { it.isNotBlank() })
         }
     }
 }
@@ -94,7 +102,7 @@ internal class BatteryRideHistory(context: Context) {
         previous = null
         started = SystemClock.elapsedRealtime()
         lastSave = started
-        recording.value = BatteryRide(System.currentTimeMillis(), vehicle, name)
+        recording.value = BatteryRide(System.currentTimeMillis(), vehicle, name, batteryId = id)
     }
 
     fun read(id: String, reading: BmsReading?) {

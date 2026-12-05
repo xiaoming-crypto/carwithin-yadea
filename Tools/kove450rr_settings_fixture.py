@@ -51,9 +51,15 @@ code = prefix + methods + '\n    func restore() {\n' + restore + '    }\n'
 code += '    func persistSelection() {\n' + save_id + '\n    }\n'
 code += '    func checkBrands() {\n' + brands + '''
         let kove = brands.filter { $0.1.contains(.kove450RRManIsland2) }
-        precondition(kove.count == 1 && kove[0].0 == CWL("凯越") && kove[0].1.contains(.kove450RR) && !kove[0].1.contains(.koveInstrument))
-        precondition(brands.filter { $0.1.contains(.sundiroNS125LA) }.first?.0 == CWL("本田"))
-        precondition(brands.filter { $0.1.contains(.zxmoto25) }.first?.0 == CWL("张雪"))
+        precondition(kove.count == 1 && kove[0].0 == CWL("凯越") && kove[0].1.contains(.kove450RR)
+                     && kove[0].1.contains(.kove800XHard) && !kove[0].1.contains(.koveInstrument))
+        precondition(brands.filter { $0.0 == CWL("本田") }.map { $0.1 } ==
+                     [[.ns150la, .sundiroNS125LA, .ns150gx25, .wuyangNWG150]])
+        precondition(brands.filter { $0.0 == CWL("豪爵") }.map { $0.1 } == [[.ufr150vvl]])
+        precondition(HeadUnitOutput.wuyangNWG150.title.hasSuffix(CWL("（实验）")))
+        precondition(HeadUnitOutput.ufr150vvl.title.hasSuffix(CWL("（实验）")))
+        precondition(brands.filter { $0.0 == CWL("张雪") }.map { $0.1 } == [[.zxmoto820r, .zxmoto25, .zxmoto26]])
+        precondition(brands.filter { $0.0 == CWL("首驱") }.map { $0.1 } == [[.shouqu, .shouqu5, .shouqu5JPEG, .shouqu62]])
     }
     func verify() {
         let known: [HeadUnitOutput] = [.browser, .carLife, .airPlay, .tailing, .ninebot, .zeeho, .ninebotSeven,
@@ -61,7 +67,8 @@ code += '    func checkBrands() {\n' + brands + '''
             .benelliTRK, .vogeDS800X, .zontes368E, .zontes368G, .zontes703RR, .qjSRT550, .kove625X, .moriniXCape1200,
             .kove450Rally, .kove800X, .shouqu, .zeehoAE4i, .koveInstrument, .zxmoto25, .zxmoto26, .ns150la,
             .sundiroNS125LA, .ns150gx25, .zongshenRT150E, .zeehoAE5i, .kove650, .qjSaisai450, .qjSaisai600RS, .cfmoto500SR,
-            .vogeSR150C, .kove800XEasyConn, .kove800XTravel24, .kove450R, .kove450RR, .kove450RRHighPerf, .kove450RRManIsland2]
+            .vogeSR150C, .kove800XEasyConn, .kove800XTravel24, .kove450R, .kove450RR, .kove450RRHighPerf, .kove450RRManIsland2,
+            .kove800XHard, .shouqu5, .shouqu62, .shouqu5JPEG, .zxmoto820r, .zeehoAE6, .wuyangNWG150, .ufr150vvl]
         for (id, expected) in known.enumerated() {
             precondition(expected.rawValue == id)
             if expected == .koveInstrument {
@@ -78,6 +85,20 @@ code += '    func checkBrands() {\n' + brands + '''
             precondition(HeadUnitOutput.menuOrder.filter { $0 == expected }.count == 1)
         }
         checkBrands()
+        precondition(HeadUnitOutput.zxmoto820r.eylink && !HeadUnitOutput.zxmoto25.eylink && !HeadUnitOutput.zxmoto26.eylink)
+        precondition(HeadUnitOutput.kove450RR.motorcycleProfile?.transport == .erya)
+        precondition(HeadUnitOutput.kove800XHard.motorcycleProfile == .kove800XHard)
+        precondition(HeadUnitOutput.shouqu5JPEG.motorcycleProfile == .shouqu5JPEG)
+        precondition(HeadUnitOutput.menuOrder.filter { $0.motorcycleProfile?.transport == .kove450RRH264 } == [.kove450RRManIsland2])
+        precondition(HeadUnitOutput.kove450RR.title.hasSuffix(CWL("（实验）")))
+        precondition(!HeadUnitOutput.kove450RRManIsland2.title.hasSuffix(CWL("（实验）")))
+        precondition(!HeadUnitOutput.zeehoAE6.title.hasSuffix(CWL("（实验）")))
+        for (mode, width, height) in [(HeadUnitOutput.shouqu5, 800, 432), (.shouqu62, 1024, 512)] {
+            let profile = mode.motorcycleProfile
+            precondition(profile?.transport == .shouqu && profile?.shouquVideoSize?.width == width
+                         && profile?.shouquVideoSize?.height == height && profile?.fps == 20)
+        }
+        precondition(HeadUnitOutput.shouqu.motorcycleProfile?.shouquVideoSize == nil && MotorcycleProfile.shouqu.fps == 5)
         func select(_ mode: HeadUnitOutput) {
             headUnitOutput.selectedSegmentIndex = mode.menuIndex
             if motorcycleLoadedAddressKey != nil { saveMotorcycleAddress() }
@@ -96,6 +117,18 @@ code += '    func checkBrands() {\n' + brands + '''
         next.restore(); next.loadMotorcycleAddress()
         precondition(next.outputMode == .kove450RRManIsland2 && next.motorcycleAddressField.text == "192.0.2.22")
         precondition(next.eryaVideoPortField.text == "13011" && next.eryaControlPortField.text == "13013")
+        // Older test builds used these numbers while keeping the same per-model address keys.
+        for oldID in [28, 32, 35] {
+            defaults.set(oldID, forKey: "headUnitOutputV2")
+            let upgraded = KoveSettingsFixture(defaults: defaults)
+            upgraded.restore()
+            precondition(upgraded.outputMode != .kove450RRManIsland2 && defaults.integer(forKey: "headUnitOutputV2") == oldID)
+            upgraded.headUnitOutput.selectedSegmentIndex = HeadUnitOutput.kove450RRManIsland2.menuIndex
+            upgraded.loadMotorcycleAddress()
+            upgraded.persistSelection()
+            precondition(defaults.integer(forKey: "headUnitOutputV2") == 45 && upgraded.motorcycleAddressField.text == "192.0.2.22")
+            precondition(upgraded.eryaVideoPortField.text == "13011" && upgraded.eryaControlPortField.text == "13013")
+        }
         defaults.set(9999, forKey: "headUnitOutputV2"); defaults.set(1, forKey: "headUnitOutput")
         restore(); precondition(outputMode == .carLife)
     }
@@ -105,7 +138,7 @@ func verifyKoveSettings() {
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     KoveSettingsFixture(defaults: defaults).verify()
-    print("PASS settings: IDs 0...45, retired ID 27, brand menus, independent JPEG/H.264 IP and ports, restart")
+    print("PASS settings: IDs 0...53, retired ID 27, manual reselection from 28/32/35 to 45, brand menus, independent JPEG/H.264 IP and ports, restart, KOVE EY and Shouqu routes")
 }
 '''
 dest.write_text(code.replace('@objc private', 'private').replace('UserDefaults.standard', 'defaults'))

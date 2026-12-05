@@ -25,6 +25,7 @@ internal class LanPreviewServer(
     private val audio: BrowserAudioFeed? = null,
     private val requestKeyframe: () -> Unit = {},
     private val enableJpeg: () -> Unit = {},
+    private val batteryOverlay: (Int, Int) -> ByteArray? = { _, _ -> null },
 ) : AutoCloseable {
     private val token = UUID.randomUUID().toString()
     private val server = ServerSocket().apply {
@@ -88,6 +89,19 @@ internal class LanPreviewServer(
                 socket.tcpNoDelay = true
                 enableJpeg()
                 stream(BufferedOutputStream(output, 64 * 1024))
+            }
+            request[0] == "GET" && path == "/$token/battery" -> {
+                val size = request[1].substringAfter('?', "").split(',', limit = 2)
+                val width = size.first().toIntOrNull()
+                val height = size.getOrNull(1)?.toIntOrNull()
+                val png = if (width != null && height != null && width in 1..8192 && height in 1..8192)
+                    batteryOverlay(width, height) else null
+                if (png == null) {
+                    output.ascii("HTTP/1.1 204 No Content\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
+                } else {
+                    output.ascii("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nCache-Control: no-store\r\nContent-Length: ${png.size}\r\nConnection: close\r\n\r\n")
+                    output.write(png)
+                }
             }
             request[0] == "GET" && path == "/$token/avc" && avc != null -> {
                 socket.tcpNoDelay = true
@@ -190,11 +204,12 @@ internal class LanPreviewServer(
             <meta name="viewport" content="width=device-width,initial-scale=1">
             <title>CarWithin</title><base href="/__SESSION__/">
             <style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#10151d;color:white;font:16px system-ui}
-            #screen{width:100%;height:100%;touch-action:none;user-select:none}
+            #screen{position:relative;width:100%;height:100%;touch-action:none;user-select:none}
             img,video{width:100%;height:100%;object-fit:contain;pointer-events:none}
+            #battery{position:absolute;inset:0}
             button{position:fixed;right:12px;top:12px;padding:8px 12px;border:0;border-radius:8px;background:#172437d9;color:white}
             #sound{right:82px}</style>
-            <div id="screen"><video muted playsinline hidden></video><img alt="等待 CarLife 画面" draggable="false" hidden></div><button id="fullscreen" type="button">全屏</button><button id="sound" type="button" hidden>开启声音</button>
+            <div id="screen"><video muted playsinline hidden></video><img alt="等待 CarLife 画面" draggable="false" hidden><img id="battery" alt="" draggable="false" hidden></div><button id="fullscreen" type="button">全屏</button><button id="sound" type="button" hidden>开启声音</button>
             <script>
             const screenView=document.querySelector('#screen'), video=document.querySelector('video'), jpeg=document.querySelector('img');
             let pointer=null, chain=Promise.resolve(), moved=0;
@@ -292,6 +307,21 @@ internal class LanPreviewServer(
               }
             };
             function pictureSize(){return jpeg.hidden?[video.videoWidth,video.videoHeight]:[jpeg.naturalWidth,jpeg.naturalHeight];}
+            const battery=document.querySelector('#battery');
+            let batteryUrl;
+            async function refreshBattery(){
+              try{
+                const [width,height]=pictureSize();
+                const response=await fetch('battery?'+[width||innerWidth,height||innerHeight].join(','));
+                const next=response.status===200?URL.createObjectURL(await response.blob()):null;
+                if(batteryUrl)URL.revokeObjectURL(batteryUrl);
+                batteryUrl=next;
+                battery.hidden=!next;
+                if(next)battery.src=next;else battery.removeAttribute('src');
+              }catch(e){battery.hidden=true;}
+              finally{setTimeout(refreshBattery,1000);}
+            }
+            refreshBattery();
             let id=Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2);
             try {id=localStorage.getItem('carwithin-screen')||id;localStorage.setItem('carwithin-screen',id);} catch(e){}
             const fullscreen=document.querySelector('#fullscreen');

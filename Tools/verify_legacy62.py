@@ -23,6 +23,9 @@ adapters = json.loads((originals / 'ae6-484-adapter.json').read_text(encoding='u
 bms_adapters = json.loads((originals / 'bms-overlay-adapter.json').read_text(encoding='utf-8'))
 for name, changes in bms_adapters.items():
     adapters.setdefault(name, []).extend(changes)
+reconnect = json.loads((originals / 'reconnect-adapter.json').read_text(encoding='utf-8'))
+for name, changes in reconnect.items():
+    adapters.setdefault(name, []).extend(changes)
 presentation = json.loads((originals / 'presentation-adapter.json').read_text(encoding='utf-8'))
 for name in ['errors']:
     adapters.setdefault(name, []).extend(presentation.get(name, []))
@@ -68,18 +71,19 @@ for name in manifest['shared_original_files']:
 helpers = protocol[protocol.index('extension Data'):protocol.index('enum TailingError')].strip()
 assert helpers in (root / 'App/TailingProtocol.swift').read_text(encoding='utf-8')
 native = (root / 'App/NativeReceiver.swift').read_text(encoding='utf-8')
-assert 'private let zeeho62 = Zeeho62Legacy.ZeehoOutput()' in native
+assert 'private lazy var zeeho62 = Zeeho62Legacy.ReconnectingOutput(queue: queue)' in native
 assert 'self.zeeho62.start(' in native and 'self.zeeho62.append(' in native and 'zeeho62.stop()' in native
 settings = (root / 'App/ReceiverViewController.swift').read_text(encoding='utf-8')
 cases = re.search(r'private enum HeadUnitOutput: Int \{.*?\bcase ([^\n]+)', settings, re.S).group(1)
 assert [name.strip() for name in cases.split(',')][:12] == [
     'browser', 'carLife', 'airPlay', 'tailing', 'ninebot', 'zeeho', 'ninebotSeven', 'ninebot43', 'zeehoSEPlus', 'zeehoAE2', 'cfmoto5', 'cfmoto62'
 ], 'persisted output IDs changed'
-print('PASS: 6.2 baseline verified after reversing approved AE6 dimension and BMS overlay adapters; original negotiation restored with IP-discovery-only changes; raw snapshots and shared socket/identity verified (allowing presentation localization)')
+print('PASS: 6.2 baseline verified after reversing approved AE6 dimension, BMS overlay and reconnect adapters; original negotiation restored with IP-discovery-only changes; raw snapshots and shared socket/identity verified (allowing presentation localization)')
 print('PASS: original output IDs 0–11 preserved; new motorcycle profiles appended')
 
 assert [name.strip() for name in cases.split(',')][:27] == [
     'browser', 'carLife', 'airPlay', 'tailing', 'ninebot', 'zeeho', 'ninebotSeven', 'ninebot43', 'zeehoSEPlus', 'zeehoAE2', 'cfmoto5', 'cfmoto62', 'cfmoto700MT', 'cfmoto800MT', 'cfmoto675SRR', 'benelliTRK', 'vogeDS800X', 'zontes368E', 'zontes368G', 'zontes703RR', 'qjSRT550', 'kove625X', 'moriniXCape1200', 'kove450Rally', 'kove800X', 'shouqu', 'zeehoAE4i'
 ], 'existing profile IDs 0-25 changed'
-assert '.zeehoAE2, .zeehoAE4i, .cfmoto5' in settings, 'AE4i menu placement changed'
+assert '.zeehoAE2, .zeehoAE4i, .zeehoAE6, .cfmoto5' in settings, 'AE4i menu placement changed'
+assert 'case zeehoAE6 = 51' in settings, 'AE6 reused an assigned output ID'
 print('PASS: previous profile IDs 0-25 preserved; AE4i appended as 26 and displayed after AE2')

@@ -62,7 +62,7 @@ public final class MirrorSession {
         if (yunmoSession != null) yunmoSession.close();
         TailingConnection connection=tailing;
         if(connection!=null) {
-            if(profile.isZeeho())connection.cancelVideoRead();
+            if(profile.isZeeho() || profile.easyConn())connection.cancelVideoRead();
             else connection.close();
         }
 
@@ -82,10 +82,11 @@ public final class MirrorSession {
         if(profile.transport()==StreamProfile.Transport.TAILING_TCP && route!=null){runTailing();return;}
         if(profile.transport()==StreamProfile.Transport.SHOUQU_JPEG_TCP && route!=null){runShouqu();return;}
         if(profile.codec()==StreamProfile.Codec.JPEG){runJpeg();return;}
-        boolean zeeho=profile.isZeeho() && route!=null;
+        boolean zeeho=(profile.isZeeho() || profile.easyConn()) && route!=null;
         TailingConnection pxc=zeeho?new TailingConnection(context,route,profile,listener):null;
-        Kove450RRConnection kove = profile.transport()==StreamProfile.Transport.KOVE_450RR_TCP && route!=null
-            ? new Kove450RRConnection() : null;
+        boolean koveHard = profile.transport()==StreamProfile.Transport.KOVE_800X_EY_TCP;
+        Kove450RRConnection kove = (koveHard || profile.transport()==StreamProfile.Transport.KOVE_450RR_TCP) && route!=null
+            ? new Kove450RRConnection(koveHard) : null;
         ShouquConnection sq = profile.transport()==StreamProfile.Transport.SHOUQU_SQ_TCP && route!=null
             ? new ShouquConnection(context,route,profile) : null;
         shouqu=sq;
@@ -103,13 +104,13 @@ public final class MirrorSession {
                 height=sq.start();
                 listener.stats("首驱 SQ 已协商 "+width+"×"+height+"，等待画面");
             } else if(kove!=null) {
-                listener.stats("正在协商凯越 450RR 曼岛Ⅱ H.264…");
+                listener.stats(koveHard?"正在协商凯越 800X 硬汉，请在仪表按 ESC":"正在协商凯越 450RR 曼岛Ⅱ H.264…");
                 kove.start(route);
-                listener.stats("凯越仪表已协商 640×352，等待画面");
+                listener.stats("凯越仪表已协商 "+width+"×"+height+"，等待画面");
             } else if(pxc!=null) {
                 pxc.start();
                 width=pxc.mediaWidth();height=pxc.mediaHeight();
-                listener.stats("极核仪表已协商 "+width+"×"+height+"，等待画面");
+                listener.stats((profile.easyConn()?"EasyConn":"极核")+" 仪表已协商 "+width+"×"+height+"，等待画面");
             }
             else if(!self) {
                 video=socket(5012);control=socket(5013);
@@ -555,9 +556,9 @@ public final class MirrorSession {
             shouqu=connection;
             if(stopped)return;
             listener.stats("正在协商首驱仪表…");
-            connection.start();
-            listener.stats("首驱仪表已协商 480×208，等待画面");
-            bitmap=Bitmap.createBitmap(profile.width(),profile.height(),Bitmap.Config.ARGB_8888);
+            int height=connection.start();
+            listener.stats("首驱仪表已协商 "+profile.width()+"×"+height+"，等待画面");
+            bitmap=Bitmap.createBitmap(profile.width(),height,Bitmap.Config.ARGB_8888);
             Canvas canvas=new Canvas(bitmap);
             Paint paint=new Paint(Paint.FILTER_BITMAP_FLAG);
             ByteArrayOutputStream jpeg=new ByteArrayOutputStream();

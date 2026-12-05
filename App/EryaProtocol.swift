@@ -73,6 +73,9 @@ enum EryaProtocol {
         return .event(json)
     }
     static func readControl(_ read: (Int) throws -> Data) throws -> [String: Any] {
+        try decodeControl(readControlBody(read))
+    }
+    static func readControlBody(_ read: (Int) throws -> Data) throws -> Data {
         guard try read(2) == Data([0x45, 0x59]) else { throw TailingError.protocolFailure("Erya 控制帧头不匹配") }
         let h = [UInt8](try read(8))
         func be(_ offset: Int) -> Int { (0..<4).reduce(0) { ($0 << 8) | Int(h[offset + $1]) } }
@@ -82,6 +85,9 @@ enum EryaProtocol {
         }
         let body = try read(jsonLength)
         if extraLength > 0 { _ = try read(extraLength) }
+        return body
+    }
+    static func decodeControl(_ body: Data) throws -> [String: Any] {
         guard let json = try JSONSerialization.jsonObject(with: body) as? [String: Any] else {
             throw TailingError.protocolFailure("Erya 控制 JSON 异常")
         }

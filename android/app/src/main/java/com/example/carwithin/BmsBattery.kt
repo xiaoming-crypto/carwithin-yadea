@@ -50,7 +50,18 @@ internal enum class ReadOnlyBms(val title: String, val request: ByteArray) {
                     be(8) * factor, be(10) * factor,
                     temperature = (0 until u(26)).map { be(27 + it * 2) }.filter { it in 2231..4731 }
                         .maxOrNull()?.let { (it - 2731) / 10.0 },
-                    details = mapOf("循环次数" to be(12).toString(), "串数" to u(25).toString()))
+                    details = buildMap {
+                        put("循环次数", be(12).toString())
+                        put("串数", u(25).toString())
+                        put("保护状态", "0x%04X".format(java.util.Locale.ROOT, be(20)))
+                        put("均衡位", "%08X".format(java.util.Locale.ROOT, be(16) or (be(18) shl 16)))
+                        put("MOS", "充电 ${if (u(24) and 1 != 0) "开" else "关"} / 放电 ${if (u(24) and 2 != 0) "开" else "关"}")
+                        val date = be(14)
+                        val month = (date ushr 5) and 15
+                        val day = date and 31
+                        if (month in 1..12 && day in 1..31)
+                            put("生产日期", "%04d-%02d-%02d".format(java.util.Locale.ROOT, 2000 + (date ushr 9), month, day))
+                    }, hasAlarm = be(20) != 0)
             }
             JK -> {
                 if (jkVersion == 0 || !validJk(packet) || u(4) != 2) return null
@@ -89,6 +100,12 @@ internal enum class ReadOnlyBms(val title: String, val request: ByteArray) {
                 val core = 34 + 2 * (temps + cells)
                 if (temps > 16 || cells !in 1..64 || core + 70 > packet.size - 2 ||
                     le(core + 8) > 100 || le(core + 4) == 0) return null
+                fun bits(offset: Int) = (0 until 8).fold(0UL) { value, index ->
+                    value or (u(offset + index).toULong() shl (index * 8))
+                }
+                val protection = bits(10)
+                val warnings = bits(18)
+                val alarm = warnings and antOperatingMask.inv()
                 fun cap(offset: Int) = (le(offset).toLong() + (le(offset + 2).toLong() shl 16)) / 1_000_000.0
                 BmsReading(le(core + 8), le(core + 4) / 100.0, le(core + 6).toShort() / 10.0,
                     cap(core + 20), cap(core + 16),
@@ -98,12 +115,23 @@ internal enum class ReadOnlyBms(val title: String, val request: ByteArray) {
                     },
                     temperature = (0 until temps).map { le(34 + cells * 2 + it * 2).toShort().toInt() }
                         .filter { it != -40 && it in -50..200 }.maxOrNull()?.toDouble(),
-                    power = le(core + 28) or (le(core + 30) shl 16))
+                    power = le(core + 28) or (le(core + 30) shl 16),
+                    details = buildMap {
+                        put("保护状态", "0x" + protection.toString(16).uppercase(java.util.Locale.ROOT))
+                        put("告警位", "0x" + alarm.toString(16).uppercase(java.util.Locale.ROOT))
+                        put("工作状态码", u(7).toString())
+                        le(core + 10).takeIf { it <= 100 }?.let { put("电池健康度", "$it%") }
+                        le(core).toShort().toInt().takeIf { it != -40 && it in -50..200 }
+                            ?.let { put("MOS 温度", "$it °C") }
+                    }, hasAlarm = protection != 0UL || alarm != 0UL)
             }
             else -> null
         }
     }
 }
+
+private val antOperatingMask = ((17..30).toList() + listOf(35, 36, 37, 39, 40, 41, 42, 45, 48, 50, 51, 52))
+    .fold(0UL) { mask, bit -> mask or (1UL shl bit) }
 
 private fun validJk(packet: ByteArray): Boolean =
     packet.size == 300 && packet[0] == 0x55.toByte() && packet[1] == 0xaa.toByte() &&
@@ -117,7 +145,8 @@ private fun jkRead(command: Int) = ByteArray(20).apply {
 
 internal data class BmsReading(val percent: Int?, val volts: Double?, val amps: Double?, val remaining: Double?,
     val capacity: Double?, val cells: List<Double?> = emptyList(), val temperature: Double? = null,
-    val power: Int? = null, val delta: Double? = null, val details: Map<String, String> = emptyMap()) {
+    val power: Int? = null, val delta: Double? = null, val details: Map<String, String> = emptyMap(),
+    val hasAlarm: Boolean = false) {
     val cellDelta get() = delta ?: cells.filterNotNull().let { values ->
         if (values.size >= 2) values.max() - values.min() else null
     }
@@ -158,6 +187,7 @@ internal class BmsBattery(private val context: Context, private val overlay: (Bm
         set(value) { if (value.isEmpty() || value.matches(Regex("[0-9]{6}|[0-9a-fA-F]{12}")))
             prefs.edit().putString("lanbao_match", value).apply() }
     var jbdPassword = ""
+    var jbdMac = ""
     private var buffer = ByteArray(0)
     private var lastReading = 0L
     private var jkVersion = 0
@@ -196,9 +226,13 @@ internal class BmsBattery(private val context: Context, private val overlay: (Bm
         }
     }
 
-    fun start() {
+    fun start(onDevice: ((BmsDevice) -> Unit)? = null) {
         if (scan != null) return
-        val scanner = runCatching { adapter?.bluetoothLeScanner }.getOrNull() ?: return
+        val scanner = runCatching { adapter?.bluetoothLeScanner }.getOrNull()
+        if (scanner == null) {
+            mutable.value = mutable.value.copy(status = "请先开启蓝牙")
+            return
+        }
         val callback = object : ScanCallback() {
             override fun onScanResult(type: Int, result: ScanResult) {
                 val name = result.scanRecord?.deviceName.orEmpty()
@@ -225,6 +259,7 @@ internal class BmsBattery(private val context: Context, private val overlay: (Bm
                     if (scan !== this || mutable.value.devices.any { it.device.address == result.device.address }) return@post
                     val candidate = BmsDevice(result.device, name.ifBlank { kind.title }, kind)
                     mutable.value = mutable.value.copy(devices = (mutable.value.devices + candidate).take(24))
+                    onDevice?.invoke(candidate)
                 }
             }
             override fun onScanFailed(error: Int) { main.post { if (scan === this) { stopScan(); mutable.value = mutable.value.copy(status = "扫描失败（$error）") } } }
@@ -251,7 +286,7 @@ internal class BmsBattery(private val context: Context, private val overlay: (Bm
         session = try {
             when {
                 selection.protocol == ReadOnlyBms.DL -> DlBmsSession()
-                selection.protocol == ReadOnlyBms.JBD -> JbdBmsSession(jbdPassword)
+                selection.protocol == ReadOnlyBms.JBD -> JbdBmsSession(jbdPassword, jbdMac)
                 selection.protocol.hasSession -> MeterBmsSession(selection.protocol, lanbaoCode)
                 else -> null
             }

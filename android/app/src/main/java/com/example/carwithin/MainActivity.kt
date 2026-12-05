@@ -1,7 +1,6 @@
 package com.example.carwithin
 
 import android.Manifest
-import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.res.Configuration
 import android.util.Rational
@@ -120,8 +119,16 @@ private val instrumentBrands = listOf(
     "九号" to listOf(InstrumentModel.NINEBOT_JPEG, InstrumentModel.NINEBOT_FIVE, InstrumentModel.NINEBOT_SEVEN),
     "台铃" to listOf(InstrumentModel.TAILING),
     "极核" to listOf(InstrumentModel.ZEEHO, InstrumentModel.ZEEHO_AE5I, InstrumentModel.ZEEHO_SEPLUS, InstrumentModel.ZEEHO_AE2, InstrumentModel.ZEEHO_AE4I),
-    "首驱" to listOf(InstrumentModel.SHOUQU_43, InstrumentModel.SHOUQU_FIVE, InstrumentModel.SHOUQU_62),
-    "凯越" to listOf(InstrumentModel.KOVE_625X, InstrumentModel.KOVE_450RR_MAN_ISLAND_2),
+    "春风" to listOf(InstrumentModel.CFMOTO_5, InstrumentModel.CFMOTO_62, InstrumentModel.CFMOTO_700MT,
+        InstrumentModel.CFMOTO_800MT, InstrumentModel.CFMOTO_675SRR, InstrumentModel.CFMOTO_500SR),
+    "本田" to listOf(InstrumentModel.HONDA_NS150LA, InstrumentModel.HONDA_NS125LA, InstrumentModel.HONDA_NS150GX),
+    "赛科龙" to listOf(InstrumentModel.ZONGSHEN_RT150E),
+    "贝纳利" to listOf(InstrumentModel.BENELLI_TRK),
+    "无极" to listOf(InstrumentModel.VOGE_DS800X, InstrumentModel.VOGE_SR150C),
+    "升仕" to listOf(InstrumentModel.ZONTES_368E, InstrumentModel.ZONTES_368G, InstrumentModel.ZONTES_703RR),
+    "钱江" to listOf(InstrumentModel.QJ_SRT550),
+    "首驱" to listOf(InstrumentModel.SHOUQU_43, InstrumentModel.SHOUQU_FIVE, InstrumentModel.SHOUQU_FIVE_JPEG, InstrumentModel.SHOUQU_62),
+    "凯越" to listOf(InstrumentModel.KOVE_625X, InstrumentModel.KOVE_450RR_MAN_ISLAND_2, InstrumentModel.KOVE_800X_HARD, InstrumentModel.KOVE_450RR_HP),
     "摩托莫里尼" to listOf(InstrumentModel.MORINI_XCAPE_1200),
 )
 
@@ -156,33 +163,25 @@ class MainActivity : ComponentActivity() {
     }
     private val instrumentHotspotPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED &&
-            projection?.state?.value?.model?.isShouqu == true) {
+            projection?.state?.value?.model?.usesNamedAp == true) {
             projection?.connectInstrumentAp()
         }
     }
     private var pendingVehicleScan = false
-    private var scanGattBattery = false
-    private fun startBatteryScan(gatt: Boolean) {
+    private var restoreBatteryAfterPermission = false
+    private fun performBatteryScan() {
         val service = projection ?: return
-        if (gatt) {
-            service.xiaoha.stop()
-            service.bms.start()
-        } else {
-            service.bms.stopScan()
-            service.bms.disconnect()
-            service.xiaoha.start()
-        }
+        if (!restoreBatteryAfterPermission || !service.resumeRememberedBattery()) service.findBatteryDevices()
     }
     private val batteryPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (NinebotVehicleBle.permissions(true).all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) {
-            startBatteryScan(scanGattBattery)
-        }
+        if (NinebotVehicleBle.permissions(true).all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED })
+            performBatteryScan()
     }
 
-    private fun requestBatteryScan(gatt: Boolean) {
-        scanGattBattery = gatt
+    private fun requestBatteryScan(restore: Boolean = false) {
+        restoreBatteryAfterPermission = restore
         val missing = NinebotVehicleBle.permissions(true).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isEmpty()) startBatteryScan(gatt) else batteryPermissions.launch(missing.toTypedArray())
+        if (missing.isEmpty()) performBatteryScan() else batteryPermissions.launch(missing.toTypedArray())
     }
     private var pendingVehiclePair: NinebotVehicle? = null
     private val vehiclePermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -211,9 +210,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val hostPreferences by lazy { getPreferences(MODE_PRIVATE) }
+    private var preferredHost by mutableStateOf<LocalCarLifeHost?>(null)
+    private var installedHosts by mutableStateOf(emptyList<LocalCarLifeHost>())
+    private val selectedHost: LocalCarLifeHost?
+        get() = LocalCarLifeHost.resolve(preferredHost, installedHosts)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val savedHost = hostPreferences.getString("carlife_host", null)
+        preferredHost = LocalCarLifeHost.entries.firstOrNull { it.name == savedHost }
         bound = bindService(Intent(this, ProjectionService::class.java), connection, Context.BIND_AUTO_CREATE)
         setContent { CarWithinTheme { Interface() } }
     }
@@ -221,6 +228,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        installedHosts = LocalCarLifeHost.installed(this)
     }
 
     override fun onPause() {
@@ -228,7 +236,7 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
-    private enum class Page { HOME, SETTINGS, OUTPUT, VEHICLES, VEHICLE_NAME, BATTERY, SOUND, ABOUT, HISTORY, DIAGNOSTICS, COFFEE, THANKS, SUPPORT_INFO, FULLSCREEN }
+    private enum class Page { HOME, SETTINGS, OUTPUT, VEHICLES, VEHICLE_NAME, BATTERY, BATTERY_DEVICE, BATTERY_SUPPORT, BATTERY_CARD, BATTERY_FIELDS, BATTERY_RECORDS, BATTERY_DETAILS, SOUND, ABOUT, HISTORY, DIAGNOSTICS, COFFEE, THANKS, SUPPORT_INFO, FULLSCREEN }
 
     @Composable
     private fun Interface() {
@@ -246,7 +254,8 @@ class MainActivity : ComponentActivity() {
             Page.SETTINGS, Page.FULLSCREEN -> 1
             Page.ABOUT, Page.DIAGNOSTICS, Page.VEHICLES, Page.VEHICLE_NAME, Page.BATTERY, Page.SOUND -> 2
             Page.COFFEE, Page.THANKS -> (if (supportRoot == Page.THANKS) 3 else 2) + if (destination == supportRoot) 0 else 1
-            Page.HISTORY -> 3
+            Page.BATTERY_DEVICE, Page.BATTERY_SUPPORT, Page.BATTERY_CARD, Page.BATTERY_RECORDS, Page.BATTERY_DETAILS, Page.HISTORY -> 3
+            Page.BATTERY_FIELDS -> 4
             Page.SUPPORT_INFO -> if (supportRoot == Page.COFFEE) 3 else 5
         }
         var checking by remember { mutableStateOf(false) }
@@ -316,6 +325,8 @@ class MainActivity : ComponentActivity() {
         fun back() {
             page = when (page) {
                 Page.ABOUT, Page.DIAGNOSTICS, Page.VEHICLES, Page.VEHICLE_NAME, Page.BATTERY, Page.SOUND -> Page.SETTINGS
+                Page.BATTERY_FIELDS -> Page.BATTERY_CARD
+                Page.BATTERY_DEVICE, Page.BATTERY_SUPPORT, Page.BATTERY_CARD, Page.BATTERY_RECORDS, Page.BATTERY_DETAILS -> Page.BATTERY
                 Page.HISTORY -> Page.ABOUT
                 Page.SUPPORT_INFO -> supportRoot
                 Page.COFFEE, Page.THANKS -> if (page != supportRoot) supportRoot
@@ -358,6 +369,12 @@ class MainActivity : ComponentActivity() {
                             Page.VEHICLES -> "车辆配对"
                             Page.VEHICLE_NAME -> "车辆名称与按钮"
                             Page.BATTERY -> "电池与 BMS"
+                            Page.BATTERY_DEVICE -> "BMS 连接设备"
+                            Page.BATTERY_SUPPORT -> "板型与支持范围"
+                            Page.BATTERY_CARD -> "BMS 卡片显示"
+                            Page.BATTERY_FIELDS -> "字段顺序"
+                            Page.BATTERY_RECORDS -> "本次统计与记录"
+                            Page.BATTERY_DETAILS -> "电池详情"
                             Page.SOUND -> "声音"
                             Page.ABOUT -> "关于"
                             Page.HISTORY -> "版本记录"
@@ -419,7 +436,38 @@ class MainActivity : ComponentActivity() {
                                 Page.OUTPUT -> if (service != null) Output(service, state)
                                 Page.VEHICLES -> if (service != null) VehiclePairing(service, state)
                                 Page.VEHICLE_NAME -> if (service != null) VehicleName(service, state)
-                                Page.BATTERY -> if (service != null) BatterySettings(service)
+                                Page.BATTERY -> if (service != null) BatteryOverview(service,
+                                    toggle = { enabled ->
+                                        service.setBatteryReading(enabled)
+                                        if (enabled && service.rememberedBattery.value != null) requestBatteryScan(restore = true)
+                                    }, device = { page = Page.BATTERY_DEVICE }, support = { page = Page.BATTERY_SUPPORT },
+                                    card = { page = Page.BATTERY_CARD }, records = { page = Page.BATTERY_RECORDS },
+                                    details = { page = Page.BATTERY_DETAILS })
+                                Page.BATTERY_DEVICE -> if (service != null) BatteryConnectionSettings(service) {
+                                    if (service.bms.state.value.scanning) service.stopBatteryDiscovery()
+                                    else {
+                                        service.setBatteryReading(true)
+                                        requestBatteryScan()
+                                    }
+                                }
+                                Page.BATTERY_SUPPORT -> if (service != null) BatterySupportSettings(service)
+                                Page.BATTERY_CARD -> if (service != null) {
+                                    val frame by service.batteryCard.frame.collectAsState()
+                                    BatteryCardSettings(frame.config, frame.reading, state.model.profile,
+                                        onFields = { page = Page.BATTERY_FIELDS }, update = service.batteryCard::update)
+                                }
+                                Page.BATTERY_FIELDS -> if (service != null) {
+                                    val config by service.batteryCard.config.collectAsState()
+                                    BatteryFieldSettings(config, service.batteryCard::update)
+                                }
+                                Page.BATTERY_RECORDS -> if (service != null) {
+                                    val remembered by service.rememberedBattery.collectAsState()
+                                    Group("骑行记录") {
+                                        BatteryRideSettings(service.batteryHistory,
+                                            remembered?.id, remembered?.name, state.vehicleLabel)
+                                    }
+                                }
+                                Page.BATTERY_DETAILS -> if (service != null) BatteryDetailSettings(service)
                                 Page.SOUND -> if (service != null) SoundSettings(service, state)
                                 Page.SETTINGS -> {
                                     Group("连接与输出") {
@@ -447,6 +495,23 @@ class MainActivity : ComponentActivity() {
                                         Setting(Icons.Outlined.Build, Gray, "输出设置") { showOutput(Page.SETTINGS) }
                                     }
                                     Group("CarLife") {
+                                        Box {
+                                            var hostsExpanded by remember { mutableStateOf(false) }
+                                            val hostLabel = if (preferredHost in installedHosts) selectedHost?.title
+                                                else selectedHost?.let { "自动 · ${it.title}" } ?: "自动"
+                                            Setting(Icons.Outlined.Build, Blue, "本机车联组件", hostLabel,
+                                                enabled = !state.carLifeRunning, selector = true) { hostsExpanded = true }
+                                            DropdownMenu(hostsExpanded, { hostsExpanded = false }) {
+                                                (listOf(null) + installedHosts).forEach { host ->
+                                                    DropdownMenuItem(text = { Text(host?.title ?: "自动") }, onClick = {
+                                                        preferredHost = host
+                                                        hostPreferences.edit().putString("carlife_host", host?.name).apply()
+                                                        hostsExpanded = false
+                                                    })
+                                                }
+                                            }
+                                        }
+                                        Rule()
                                         var expanded by remember { mutableStateOf(false) }
                                         Box {
                                             Setting(ImageVector.vectorResource(R.drawable.ic_frame_speed), Green, "画面", "${state.fps} FPS",
@@ -690,7 +755,6 @@ class MainActivity : ComponentActivity() {
         service: ProjectionService, state: ProjectionState, showOutput: () -> Unit, fullScreen: () -> Unit, showLiveSurface: Boolean,
     ) {
         val colors = MaterialTheme.colorScheme
-        val carPlusAvailable = remember { packageManager.getLaunchIntentForPackage("com.oplus.ocar") != null }
         Group {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -702,7 +766,7 @@ class MainActivity : ComponentActivity() {
                             color = colors.onSurfaceVariant)
                     }
                 }
-                Text("使用手机自带的兼容车联组件运行 CarLife，并在本机查看画面。",
+                Text("使用兼容的车联组件运行 CarLife，并在本机查看画面。",
                     color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                 Surface(color = colors.primaryContainer, contentColor = colors.onPrimaryContainer,
                     shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
@@ -712,8 +776,7 @@ class MainActivity : ComponentActivity() {
                         Text(
                             when {
                                 state.carLifeRunning -> state.source
-                                carPlusAvailable -> "准备就绪"
-                                else -> "需要兼容车联组件"
+                                else -> selectedHost?.title ?: "需要兼容车联组件"
                             },
                             style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
                         )
@@ -724,8 +787,11 @@ class MainActivity : ComponentActivity() {
                     onClick = {
                         if (state.carLifeRunning) service.stopCarLife()
                         else {
-                            service.startCarLife(withInstrument = true, canReconnect = hasWifiPermission())
-                            openCarPlus(this@MainActivity, service)
+                            val host = selectedHost
+                            if (service.startCarLife(withInstrument = true, canReconnect = hasWifiPermission(), host = host)) {
+                                if (host == null) service.record("请手动打开系统车联组件或独立百度 CarLife+")
+                                else host.launch(this@MainActivity, service::record)
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
@@ -920,7 +986,7 @@ class MainActivity : ComponentActivity() {
                 if (state.model.supportsAp) {
                     Rule()
                     Setting(Icons.Outlined.Share, Indigo, "使用当前 Wi-Fi 热点（AP）") {
-                        if (state.model.isShouqu &&
+                        if (state.model.usesNamedAp &&
                             checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
                             instrumentHotspotPermission.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
                         } else service.connectInstrumentAp()
@@ -988,83 +1054,6 @@ class MainActivity : ComponentActivity() {
                     TextButton(onClick = { service.setVehicleLabel(vehicleName); editingVehicle = false }) { Text("保存") }
                 },
                 dismissButton = { TextButton(onClick = { editingVehicle = false }) { Text("取消") } })
-        }
-    }
-
-    @Composable
-    private fun BatterySettings(service: ProjectionService) {
-        val battery by service.xiaoha.state.collectAsState()
-        val gatt by service.bms.state.collectAsState()
-        val config by service.batteryCard.config.collectAsState()
-        var lanbaoCode by remember(service) { mutableStateOf(service.bms.lanbaoCode) }
-        var jbdPassword by remember(service) { mutableStateOf(service.bms.jbdPassword) }
-        Group("保护板与电量计 · 只读") {
-            Setting(Icons.Outlined.Search, Blue, if (gatt.scanning) "停止扫描" else "扫描蓝牙设备") {
-                if (gatt.scanning) service.bms.stopScan() else requestBatteryScan(gatt = true)
-            }
-            gatt.devices.forEach { device ->
-                Rule()
-                Setting(Icons.Outlined.CheckCircle, Indigo, device.label, device.protocol.title) { service.bms.connect(device) }
-            }
-            androidx.compose.material3.OutlinedTextField(lanbaoCode, { value ->
-                lanbaoCode = value.filter { it in '0'..'9' || it in 'A'..'F' || it in 'a'..'f' }.take(12)
-                service.bms.lanbaoCode = lanbaoCode
-            }, modifier = Modifier.fillMaxWidth().padding(16.dp), singleLine = true,
-                label = { Text("蓝宝匹配码") }, supportingText = { Text("6 位数字或 12 位十六进制字符，修改后重新连接。") })
-            androidx.compose.material3.OutlinedTextField(jbdPassword, { value ->
-                jbdPassword = value.filter { it in ' '..'~' }.take(6)
-                service.bms.jbdPassword = jbdPassword
-            }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), singleLine = true,
-                label = { Text("嘉佰达设备密码") }, supportingText = { Text("需要登录的设备可填入原有密码，重新连接后生效。") },
-                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
-            if (gatt.status.isNotBlank()) Text(gatt.status, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-            gatt.reading?.let { reading ->
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    BatteryField.entries.filter { it.available(reading) }.forEach {
-                        Text("${it.title}  ${it.value(reading)}")
-                    }
-                    reading.details.forEach { (title, value) -> Text("$title  $value") }
-                    if (reading.cells.isNotEmpty()) {
-                        Text("单体电压", fontWeight = FontWeight.SemiBold)
-                        reading.cells.chunked(3).forEachIndexed { row, cells ->
-                            Row(Modifier.fillMaxWidth()) {
-                                cells.forEachIndexed { column, volts ->
-                                    val index = row * 3 + column + 1
-                                    val value = volts?.let { String.format(java.util.Locale.ROOT, "%.3f V", it) } ?: "--"
-                                    Text(String.format(java.util.Locale.ROOT, "%02d", index) + "  " + value, Modifier.weight(1f),
-                                        style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if (gatt.connected != null) {
-                Rule()
-                Setting(Icons.Outlined.Close, Red, "断开 ${gatt.connected}") { service.bms.disconnect() }
-            }
-        }
-        Group("小哈电池 · 只读") {
-            Setting(Icons.Outlined.Search, Blue, if (battery.scanning) "停止扫描" else "扫描小哈电量广播") {
-                if (battery.scanning) service.xiaoha.stop()
-                else requestBatteryScan(gatt = false)
-            }
-            if (battery.message.isNotBlank()) Text(battery.message, Modifier.padding(16.dp))
-            battery.readings.forEach { reading ->
-                Rule()
-                Setting(Icons.Outlined.CheckCircle, Indigo, reading.identity,
-                    if (reading.identity == battery.selected) "仪表卡片 · ${reading.percent}%" else "${reading.percent}%") {
-                    service.xiaoha.select(reading.identity)
-                }
-            }
-        }
-        Group("电池卡片") {
-            BatteryCardSettings(config, gatt.reading, service.batteryCard::update)
-        }
-        Group("骑行记录") {
-            val xiaohaId = battery.selected?.takeIf { battery.scanning }
-            BatteryRideSettings(service.batteryHistory, gatt.address ?: xiaohaId?.let { "xiaoha/$it" },
-                gatt.connected ?: xiaohaId, service.state.value.vehicleLabel)
         }
     }
 
@@ -1139,17 +1128,7 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun openCarPlus(activity: Activity, service: ProjectionService) {
-        val carPlus = "com.oplus.ocar"
-        val direct = Intent().setComponent(ComponentName(carPlus, "$carPlus.CarlifeActivity"))
-        if (runCatching { activity.startActivity(direct) }.isSuccess) return
-        val menu = packageManager.getLaunchIntentForPackage(carPlus)
-        if (menu != null && runCatching { activity.startActivity(menu) }.isSuccess) {
-            service.record("已打开 Car+，请进入 CarLife 连接界面")
-        } else {
-            service.record("无法直接打开 Car+，请从系统车联界面手动进入 CarLife")
-        }
-    }
+
 }
 
 
@@ -1188,11 +1167,11 @@ internal fun Group(
 }
 
 @Composable
-private fun Rule() = HorizontalDivider(Modifier.padding(start = 65.dp, end = 18.dp),
+internal fun Rule() = HorizontalDivider(Modifier.padding(start = 65.dp, end = 18.dp),
     color = MaterialTheme.colorScheme.outlineVariant)
 
 @Composable
-private fun Setting(
+internal fun Setting(
     icon: ImageVector, accent: UiColor, label: String, detail: String? = null,
     enabled: Boolean = true, external: Boolean = false, trailing: (@Composable () -> Unit)? = null,
     selector: Boolean = false, chevron: Boolean = true, subtitle: String? = null, onClick: (() -> Unit)? = null,

@@ -82,4 +82,43 @@ class BmsMeterProtocolTest {
         assertTrue(jbd.append(response.copyOfRange(4, 6), 3300).isEmpty())
         assertArrayEquals(hex("DDA50300FFFD77"), jbd.request(3500))
     }
+    @Test fun jbdLegacyChallengeUsesProvidedMacAndPassword() {
+        val session = JbdBmsSession("Ab1234", "AA:BB:CC:DD:EE:FF")
+        fun reply(command: Int, value: Int) =
+            byteArrayOf(-1, -86, command.toByte(), 1, value.toByte(), (command + 1 + value).toByte())
+        session.request(0)
+        session.request(3100)
+        session.append(reply(0x15, 1), 3200)
+        assertArrayEquals("000000".toByteArray(), session.request(3300)!!.copyOfRange(4, 10))
+        session.append(reply(0x15, 0), 3400)
+        assertEquals(0x17.toByte(), session.request(3500)!![2])
+        session.append(reply(0x17, 9), 3600)
+        val expected = hex("AA BB CC DD EE FF".replace(" ", "")).mapIndexed { i, b ->
+            ((b.toInt() xor "Ab1234"[i].code) + 9).toByte()
+        }.toByteArray()
+        assertArrayEquals(expected, session.request(3700)!!.copyOfRange(4, 10))
+        session.append(reply(0x18, 0), 3800)
+        assertArrayEquals(hex("DDA50300FFFD77"), session.request(3900))
+    }
+
+    @Test fun shouquPushAndKoveUseDistinctMediaFraming() {
+        val shouqu = ByteBuffer.allocate(30).order(ByteOrder.LITTLE_ENDIAN)
+        shouqu.putShort(1024).putShort(543).putInt(8, 3).put(29, 1)
+        assertArrayEquals(hex("030000000004200201"), ShouquConnection.pushMediaReply(shouqu.array()))
+        val pxc = ByteBuffer.allocate(30).order(ByteOrder.LITTLE_ENDIAN)
+        pxc.putShort(1025).putShort(515).putInt(24).putInt(0).put(29, 1)
+        assertArrayEquals(hex("020000000004040201"), TailingConnection.easyConnCaptureReply(pxc.array()))
+        val annexB = hex("000000016701000000016502")
+        val media = Kove450RRConnection.hardVideoPacket(annexB, 1)
+        assertArrayEquals(hex("AABBCC00000000001000000001000000") + annexB, media)
+        assertTrue(InstrumentModel.SHOUQU_FIVE.matches("SQ_0102"))
+        assertFalse(InstrumentModel.SHOUQU_43.matches("SQ_0102"))
+    }
+
+    @Test fun csvPreservesIntervalTimesAndExtrema() {
+        val read = BmsReading(60, 69.7, null, null, null)
+        val ride = BatteryRide(0, "", "").sample(read, 253, null)
+            .sample(read.copy(volts = 68.5), 1111, 253)
+        assertTrue(ride.voltageCsv().endsWith("0.253,1.111,68.500,69.700,68.500,true,interval\r\n"))
+    }
 }

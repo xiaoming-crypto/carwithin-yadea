@@ -11,6 +11,10 @@ class P2pScanFilterTest {
         assertTrue(five.matchesP2p("DIRECT-9c4hIpQe5", false))
         assertTrue(five.matchesP2p("DIRECT-c7Ab123", false))
         assertTrue(five.matchesP2p("C7Ab123", false))
+        assertTrue(five.matchesP2p("DIRECT-082gAb123456", false))
+        assertFalse(five.matchesP2p("DIRECT-082gAb123", false))
+        assertFalse(five.matchesP2p("DIRECT-083gAb123456", false))
+        assertFalse(InstrumentModel.NINEBOT_JPEG.matchesP2p("DIRECT-082gAb123456", false))
         assertFalse(five.matchesP2p("DIRECT-c9Ab123", false))
         assertFalse(InstrumentModel.NINEBOT_JPEG.matchesP2p("DIRECT-c7Ab123", false))
     }

@@ -36,6 +36,7 @@ final class TailingConnection: @unchecked Sendable {
     private let ports: TailingPorts
     private let identityProvider: () throws -> TailingIdentity
     private let log: (String) -> Void
+    private let onInput: ((ZeehoInputEvent) -> Void)?
     private let condition = NSCondition()
     private var resources: [TailingSocket] = []
     private var timers: [DispatchSourceTimer] = []
@@ -56,10 +57,12 @@ final class TailingConnection: @unchecked Sendable {
     init(localIP: String, targetIP: String, profile: TailingDisplayProfile, phone: TailingPhoneInfo,
          qianjiang: Bool = false,
          ports: TailingPorts = .ios, identityProvider: @escaping () throws -> TailingIdentity = TailingIdentity.load,
+         onInput: ((ZeehoInputEvent) -> Void)? = nil,
          log: @escaping (String) -> Void) {
         self.qianjiang = qianjiang
         self.localIP = localIP; self.targetIP = targetIP; self.profile = profile; self.phone = phone
-        self.ports = ports; self.identityProvider = identityProvider; self.log = log
+        self.ports = ports; self.identityProvider = identityProvider; self.onInput = onInput
+        self.log = log
     }
 
     @discardableResult
@@ -285,6 +288,17 @@ final class TailingConnection: @unchecked Sendable {
             case 0x103e0 where isZeeho:
                 // 0x103e1 是收件确认。序列号校验结果使用独立命令。
                 log(CWL("极核收到序列号校验请求，等待仪表继续媒体协商"))
+            case 0x10350 where isZeeho && onInput != nil:
+                // 极核把件按键：{"code":ECBtnCode,"type":ECBtnEventType}；不确认时仪表会重发。
+                if let button = ZeehoInputParsing.parseButton(request.payload) {
+                    log(String(format: CWL("极核按键 %@（0x%04X），事件 %@"),
+                               ZeehoButtonCode.name(button.code), button.code,
+                               ZeehoKeyEventType.name(button.type)))
+                    onInput?(.button(code: button.code, type: button.type))
+                } else {
+                    logInput("极核按键 0x10350", request.payload)
+                }
+                // 空载荷，稍后统一回 0x10351。
             case 0x10010:
                 let object = try TailingProtocol.object(request.payload)
                 guard let name = object["HUName"] as? String, !name.isEmpty, name.utf8.count <= 128,
@@ -457,7 +471,6 @@ final class TailingConnection: @unchecked Sendable {
             case 0x60:
                 response = 0x61; payload = try TailingProtocol.json(["supportFunction": 0])
             case 0x20:
-                // 仪表屏触摸/按键事件：当前只记录原始载荷，拿到真实帧后再决定转发方式。
                 logInput("反控触摸 0x20", request.payload)
                 continue
             default:

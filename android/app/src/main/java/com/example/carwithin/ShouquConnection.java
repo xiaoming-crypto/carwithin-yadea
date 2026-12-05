@@ -42,6 +42,9 @@ final class ShouquConnection implements AutoCloseable {
     private final P2pController.Route route;
     private final StreamProfile profile;
     private final boolean h264;
+    private final boolean push;
+    private final boolean jpeg5;
+    private boolean sqControl() { return h264 && !push; }
     private int mediaHeight;
     private int sequence;
     private volatile boolean closed;
@@ -51,6 +54,8 @@ final class ShouquConnection implements AutoCloseable {
     private String huid;
     private Socket control;
     private Socket image;
+    private boolean imageSeen;
+    private int imageGeneration;
     private boolean configured;
     private byte[] pending;
     private byte[] last;
@@ -61,26 +66,44 @@ final class ShouquConnection implements AutoCloseable {
         this.route = route;
         this.profile = profile;
         h264 = profile.codec()==StreamProfile.Codec.H264;
+        push = h264 && profile.width()==1024;
+        jpeg5 = !h264 && profile.width()==800;
     }
 
     int start() throws Exception {
         loadIdentity();
         listen(10922);
         listen(10711);
-        listen(10710);
-        try (Socket probe = track(new Socket())) {
+        if (push) {
+            listen(10921);
+            listen(10920);
+        } else listen(10710);
+        for (int attempt = 1; ; attempt++) {
+            try { probe(); break; }
+            catch (java.net.ConnectException | java.net.SocketTimeoutException failure) {
+                if (attempt == 4 || closed) throw failure;
+                Thread.sleep(1200);
+            }
+        }
+        if (!ready.await(20, TimeUnit.SECONDS)) throw new IOException("首驱仪表握手未完成");
+        checkHealth();
+        synchronized (this) { return mediaHeight == 0 ? profile.height() : mediaHeight; }
+    }
+
+    private void probe() throws Exception {
+        Socket probe = track(new Socket());
+        try (probe) {
             if (route.network()!=null) route.network().bindSocket(probe);
             probe.bind(new InetSocketAddress(route.local(),0));
             probe.connect(new InetSocketAddress(route.remote(),10930),4000);
             probe.setSoTimeout(4000);
             writeControl(probe, false, 0x70000010, 0, new JSONObject().put("packageName",PACKAGE).put("phoneType","iOS").toString());
-            Control reply = readControl(probe, h264, false);
+            Control reply = readControl(probe, sqControl(), false);
             if (reply.command()!=0x70000011 || !new JSONObject(reply.body()).optBoolean("status"))
                 throw new IOException("首驱仪表未接受投屏请求");
+        } finally {
+            synchronized (this) { sockets.remove(probe); }
         }
-        if (!ready.await(20, TimeUnit.SECONDS)) throw new IOException("首驱仪表握手未完成");
-        checkHealth();
-        synchronized (this) { return h264 ? mediaHeight : profile.height(); }
     }
 
     private void listen(int port) throws IOException {
@@ -110,11 +133,21 @@ final class ShouquConnection implements AutoCloseable {
                 case 10922 -> receiveControl(socket);
                 case 10711 -> receiveView(socket);
                 case 10710 -> receiveImage(socket);
+                case 10921 -> receiveMedia(socket);
+                case 10920 -> {
+                    synchronized (this) {
+                        if (image != null) return;
+                        image = socket;
+                        ready.countDown();
+                        while (!closed) wait();
+                    }
+                }
                 default -> throw new IllegalArgumentException("Unexpected port");
             }
         } catch (Exception error) {
             synchronized (this) {
-                if (port != 10922 || control == socket) fail(error);
+                if (port == 10710 && !h264) jpegDisconnected(socket, error);
+                else if (port != 10922 || control == socket) fail(error);
             }
         } finally {
             synchronized (this) { sockets.remove(socket); }
@@ -125,7 +158,7 @@ final class ShouquConnection implements AutoCloseable {
     private void receiveControl(Socket socket) throws Exception {
         boolean sentInfo=false;
         while (!closed) {
-            Control message = readControl(socket, h264, h264);
+            Control message = readControl(socket, sqControl(), h264);
             int id = message.id();
             switch (message.command()) {
                 case 0x10000, 0x10040, 0x70000000, 0x20110, 0x201e0 ->
@@ -204,7 +237,7 @@ final class ShouquConnection implements AutoCloseable {
             switch (message.command()) {
                 case 0x10 -> {
                     if (payload.length < 4) throw new IOException("首驱媒体通道缺少握手字段");
-                    if (h264) {
+                    if (sqControl()) {
                         ByteBuffer dimensions=ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN);
                         int width=Short.toUnsignedInt(dimensions.getShort());
                         int height=Short.toUnsignedInt(dimensions.getShort());
@@ -214,12 +247,12 @@ final class ShouquConnection implements AutoCloseable {
                             if (mediaHeight!=0 && mediaHeight!=height) throw new IOException("首驱 SQ 投屏期间尺寸改变");
                             mediaHeight=height;
                         }
-                    } else {
+                    } else if (!push && !jpeg5) {
                         verifyViewIdentity(payload);
                     }
                     byte[] response = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
                         .putInt(1).put(payload,0,4).putInt(1).array();
-                    socket.getOutputStream().write(TailingProtocol.auxiliary(0x11,h264?0:message.token(),response));
+                    socket.getOutputStream().write(TailingProtocol.auxiliary(0x11,sqControl()?0:message.token(),response));
                     accepted = true;
                 }
                 case 0x60 -> {
@@ -227,23 +260,64 @@ final class ShouquConnection implements AutoCloseable {
                     JSONObject view=new JSONObject(new String(payload,StandardCharsets.UTF_8));
                     if (!h264) {
                         JSONObject area=view.getJSONObject("viewAreaConfig").getJSONArray("viewAreas").getJSONObject(0);
-                        if (area.getInt("width")!=profile.width() || area.getInt("height")!=profile.height())
-                            throw new IOException("首驱上报尺寸与 4.3 寸 JPEG 档不符");
+                        int height = area.getInt("height");
+                        if (area.getInt("width") != profile.width() ||
+                            (jpeg5 ? height < 400 || height > 480 : height != profile.height()))
+                            throw new IOException("首驱上报尺寸与 JPEG 档不符");
+                        synchronized (this) {
+                            if (mediaHeight != 0 && mediaHeight != height) throw new IOException("首驱 JPEG 视区改变");
+                            mediaHeight = height;
+                        }
                     }
-                    socket.getOutputStream().write(TailingProtocol.auxiliary(0x61,h264?0:message.token(),
+                    socket.getOutputStream().write(TailingProtocol.auxiliary(0x61,sqControl()?0:message.token(),
                         VIEW_OK.getBytes(StandardCharsets.UTF_8)));
                     synchronized (this) {
-                        if (!configured) {
+                        if (!configured && !push) {
                             configured = true;
                             ready.countDown();
                         }
                     }
                 }
                 case 0x40, 0x70 -> socket.getOutputStream().write(
-                    TailingProtocol.auxiliary(message.command()+1,h264?0:message.token(),null));
+                    TailingProtocol.auxiliary(message.command()+1,sqControl()?0:message.token(),null));
                 default -> { }
             }
         }
+    }
+
+    private void receiveMedia(Socket socket) throws IOException {
+        socket.setSoTimeout(0);
+        while (!closed) {
+            var request = TailingProtocol.readAuxiliary(socket.getInputStream());
+            byte[] response;
+            switch (request.command()) {
+                case 16 -> response = pushMediaReply(request.payload());
+                case 48 -> response = new byte[]{3,0,0,0,1,0,0,0};
+                case 64,112 -> response = new byte[0];
+                case 96 -> response = "{\"state\":0}".getBytes(StandardCharsets.UTF_8);
+                default -> { continue; }
+            }
+            socket.getOutputStream().write(TailingProtocol.auxiliary(request.command()+1,request.token(),response));
+            if (request.command()==16) {
+                int height=Short.toUnsignedInt(ByteBuffer.wrap(response).order(ByteOrder.LITTLE_ENDIAN).getShort(6));
+                synchronized (this) {
+                    if (mediaHeight != 0 && mediaHeight != height) throw new IOException("首驱 H.264 媒体尺寸改变");
+                    mediaHeight=height;
+                    if (!configured) { configured=true; ready.countDown(); }
+                }
+            }
+        }
+    }
+
+    static byte[] pushMediaReply(byte[] payload) throws IOException {
+        if (payload.length < 4) throw new IOException("首驱 H.264 媒体配置过短");
+        ByteBuffer input=ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN);
+        int width=Short.toUnsignedInt(input.getShort()) & ~1;
+        int height=(Short.toUnsignedInt(input.getShort())+1) & ~1;
+        if (width!=1024 || height<480 || height>576) throw new IOException("首驱 6.2 寸媒体尺寸无效");
+        int encoder=payload.length>=12?input.getInt(8):0;
+        return ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN).putInt(encoder==0?2:encoder)
+            .putShort((short)width).putShort((short)height).put(payload.length>=30?payload[29]:(byte)0).array();
     }
 
     private void verifyViewIdentity(byte[] payload) throws Exception {
@@ -256,11 +330,37 @@ final class ShouquConnection implements AutoCloseable {
             throw new IOException("首驱媒体通道身份校验失败");
     }
 
+    private void jpegDisconnected(Socket socket, Exception error) {
+        if (closed || image != socket) return;
+        image = null;
+        int generation = imageGeneration;
+        timer.schedule(() -> {
+            if (!waitingForJpeg(generation)) return;
+            try { probe(); } catch (Exception ignored) { }
+        }, 3, TimeUnit.SECONDS);
+        timer.schedule(() -> {
+            synchronized (this) {
+                if (waitingForJpeg(generation)) fail(new IOException("首驱 JPEG 图像通道未恢复", error));
+            }
+        }, 12, TimeUnit.SECONDS);
+    }
+
+    private synchronized boolean waitingForJpeg(int generation) {
+        return !closed && image == null && imageGeneration == generation;
+    }
+
     private void receiveImage(Socket socket) throws IOException {
         synchronized (this) {
-            if (image != null) return;
+            if (image != null && h264) return;
+            Socket previous = image;
             image = socket;
-            ready.countDown();
+            imageGeneration++;
+            if (previous != null) previous.close();
+            if (!h264 && pending == null) pending = last;
+            if (!imageSeen) {
+                imageSeen = true;
+                ready.countDown();
+            }
         }
         while (!closed) {
             var request = TailingProtocol.readAuxiliary(socket.getInputStream());
@@ -269,7 +369,7 @@ final class ShouquConnection implements AutoCloseable {
             byte[] frame = null;
             synchronized (this) {
                 long now = SystemClock.elapsedRealtime();
-                if (configured && control != null) {
+                if (image == socket && configured && control != null) {
                     frame = pending;
                     if (!h264 && frame==null && now-lastSentAt>=1000) frame=last;
                     if (frame!=null) {
@@ -295,18 +395,29 @@ final class ShouquConnection implements AutoCloseable {
         }
     }
 
-    synchronized void sendVideo(byte[] frame) throws Exception {
+    void sendVideo(byte[] frame) throws Exception {
         if (Avc.startLength(frame,0)==3) frame=Avc.join(new byte[1],frame);
         if (frame.length<=4 || frame.length>200*1024 || Avc.startLength(frame,0)!=4)
             throw new IOException("首驱 SQ H.264 帧格式或长度无效");
-        long deadline=SystemClock.elapsedRealtime()+5000;
-        while (pending!=null && !closed) {
-            long remaining=deadline-SystemClock.elapsedRealtime();
-            if (remaining<=0) throw new IOException("等待首驱 SQ 仪表拉取视频帧超时");
-            wait(remaining);
+        if (push) {
+            Socket video;
+            synchronized (this) { checkHealth(); video=image; }
+            if (video==null) throw new IOException("首驱 10920 视频未连接");
+            var output=video.getOutputStream();
+            output.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(frame.length).array());
+            output.write(frame);
+            return;
         }
-        checkHealth();
-        pending=frame;
+        synchronized (this) {
+            long deadline=SystemClock.elapsedRealtime()+5000;
+            while (pending!=null && !closed) {
+                long remaining=deadline-SystemClock.elapsedRealtime();
+                if (remaining<=0) throw new IOException("等待首驱 SQ 仪表拉取视频帧超时");
+                wait(remaining);
+            }
+            checkHealth();
+            pending=frame;
+        }
     }
 
     private synchronized void loadIdentity() throws Exception {
@@ -359,7 +470,7 @@ final class ShouquConnection implements AutoCloseable {
     }
 
     private void send(Socket socket,int command,int id,String body) throws IOException {
-        writeControl(socket,h264,command,id,body);
+        writeControl(socket,sqControl(),command,id,body);
     }
 
     private static void writeControl(Socket socket,boolean sq,int command,int id,String body) throws IOException {

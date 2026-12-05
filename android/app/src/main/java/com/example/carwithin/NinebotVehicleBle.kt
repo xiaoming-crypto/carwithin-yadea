@@ -76,6 +76,13 @@ internal class NinebotVehicleBle(
     private var readyUntil = 0L
     private var retries = 0
 
+    fun useSize(model: InstrumentModel) {
+        if (!model.supportsVehicleBle) return
+        if (phase != Phase.IDLE) cancelPairing()
+        store.useSize(model.name)
+        mutableState.value = store.snapshot(state.value.copy(devices = emptyList()))
+    }
+
     fun scan() {
         if (phase != Phase.IDLE || !checkBluetooth(scan = true)) return
         mutableState.value = state.value.copy(devices = emptyList())
@@ -559,7 +566,20 @@ private class VehicleStore(context: Context) {
     private fun record(vehicle: NinebotVehicle, key: String) = JSONObject()
         .put("name", vehicle.name).put("serial", vehicle.serialLength).put("key", key)
 
-    private fun selected() = prefs.getString("selected_address", prefs.getString("address", null))
+    private var size: String? = null
+
+    fun useSize(value: String) {
+        size = value
+        if (!prefs.getBoolean("size_migrated", false)) {
+            val previous = prefs.getString("selected_address", prefs.getString("address", null))
+            prefs.edit().putString("selected_address_$value", previous)
+                .putBoolean("size_migrated", true).commit()
+        }
+    }
+
+    private fun selectionKey() = size?.let { "selected_address_$it" } ?: "selected_address"
+    private fun selected() = prefs.getString(selectionKey(), prefs.getString("address", null)
+        .takeUnless { prefs.getBoolean("size_migrated", false) })
 
     fun snapshot(state: NinebotBleState): NinebotBleState {
         val data = records()
@@ -575,7 +595,7 @@ private class VehicleStore(context: Context) {
         cipher.updateAAD(vehicle.address.toByteArray(Charsets.UTF_8))
         val encrypted = Base64.encodeToString(cipher.iv + cipher.doFinal(password), Base64.NO_WRAP)
         val data = records()
-        val selection = if (data.length() == 0) vehicle.address else selected()
+        val selection = vehicle.address
         data.put(vehicle.address, record(vehicle, encrypted))
         check(write(data, selection))
     }
@@ -595,12 +615,17 @@ private class VehicleStore(context: Context) {
     fun forget(vehicle: NinebotVehicle): Boolean {
         val data = records()
         if (data.remove(vehicle.address) == null) return false
-        return write(data, selected()?.takeUnless { it == vehicle.address })
+        val editor = changed(data)
+        prefs.all.filter { (key, value) -> key.startsWith("selected_address") && value == vehicle.address }
+            .keys.forEach { editor.remove(it) }
+        return editor.commit()
     }
 
-    private fun write(data: JSONObject, selection: String?) = prefs.edit()
-        .putString("garage", data.toString()).putString("selected_address", selection)
-        .remove("address").remove("name").remove("serial_length").remove("key").commit()
+    private fun changed(data: JSONObject) = prefs.edit().putString("garage", data.toString())
+        .remove("address").remove("name").remove("serial_length").remove("key")
+
+    private fun write(data: JSONObject, selection: String?) =
+        changed(data).putString(selectionKey(), selection).commit()
 
     private fun secret(create: Boolean): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

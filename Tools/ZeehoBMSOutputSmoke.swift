@@ -48,7 +48,7 @@ final class TailingConnection {
     fileprivate static var capture: Capture!
     private let capture: Capture
     init(localIP: String, targetIP: String, profile: TailingDisplayProfile,
-         phone: TailingPhoneInfo, qianjiang: Bool = false, log: @escaping (String) -> Void) { capture = Self.capture }
+         phone: TailingPhoneInfo, qianjiang: Bool = false, onInput: ((ZeehoInputEvent) -> Void)? = nil, log: @escaping (String) -> Void) { capture = Self.capture }
     func start() throws -> InstrumentFrameSize { capture.size }
     func checkHealth() throws { try capture.health() }
     func waitForH264Request() throws { try capture.health(); Thread.sleep(forTimeInterval: 0.01) }

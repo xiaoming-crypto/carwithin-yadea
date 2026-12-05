@@ -23,14 +23,23 @@ final class Kove450RRConnection implements AutoCloseable {
     private volatile boolean closed;
     private volatile IOException failure;
     private long nextKeepalive;
+    private final boolean hard;
+    private int frames;
+
+    Kove450RRConnection(boolean hard) { this.hard = hard; }
 
     void start(P2pController.Route route) throws Exception {
         connect(control, route, 11113);
         receive(control, true);
+        if (hard) {
+            byte[] payload = "{\"fun\":\"activate\",\"type\":\"1\"}".getBytes(StandardCharsets.UTF_8);
+            control.getOutputStream().write(ByteBuffer.allocate(10 + payload.length).put((byte)0x45)
+                .put((byte)0x59).putInt(payload.length).putInt(0).put(payload).array());
+        }
         connect(video, route, 11111);
         receive(video, false);
-        video.getOutputStream().write(dimensions(4, 352, 640));
-        if (!negotiated.await(8, TimeUnit.SECONDS)) throw new IOException("凯越仪表未返回 H.264 参数");
+        video.getOutputStream().write(hard ? dimensions(4, 592, 800) : dimensions(4, 352, 640));
+        if (!negotiated.await(hard ? 20 : 8, TimeUnit.SECONDS)) throw new IOException("凯越仪表未返回 H.264 参数");
         checkHealth();
         nextKeepalive = android.os.SystemClock.elapsedRealtime() + 2000;
     }
@@ -65,7 +74,10 @@ final class Kove450RRConnection implements AutoCloseable {
                         byte[] body = new byte[11];
                         in.readFully(body);
                         ByteBuffer params = ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN);
-                        if (params.getShort() != 640 || params.getShort() != 352 ||
+                        if (hard) {
+                            if (Short.toUnsignedInt(params.getShort()) == 0 || Short.toUnsignedInt(params.getShort()) == 0)
+                                throw new IOException("凯越 800X 硬汉上报尺寸无效");
+                        } else if (params.getShort() != 640 || params.getShort() != 352 ||
                             params.getShort() != 640 || params.getShort() != 352 ||
                             params.get() != 30 || params.getShort() != 2000)
                             throw new IOException("凯越仪表上报的参数与曼岛Ⅱ H.264 档不符");
@@ -93,7 +105,7 @@ final class Kove450RRConnection implements AutoCloseable {
 
     void tick(long now) throws IOException {
         checkHealth();
-        if (now >= nextKeepalive) {
+        if (!hard && now >= nextKeepalive) {
             video.getOutputStream().write(dimensions(6, 640, 352));
             nextKeepalive = now + 2000;
         }
@@ -101,7 +113,16 @@ final class Kove450RRConnection implements AutoCloseable {
 
     void send(byte[] annexB, long milliseconds) throws IOException {
         checkHealth();
-        video.getOutputStream().write(packetize(annexB, milliseconds));
+        if (hard) {
+            video.getOutputStream().write(hardVideoPacket(annexB, milliseconds));
+            if (++frames % 30 == 0) video.getOutputStream().write(dimensions(6, 800, 592));
+        } else video.getOutputStream().write(packetize(annexB, milliseconds));
+    }
+
+    static byte[] hardVideoPacket(byte[] annexB, long milliseconds) throws IOException {
+        if (annexB.length > 512 * 1024 || Avc.startLength(annexB, 0) == 0)
+            throw new IOException("凯越 800X H.264 帧格式或长度无效");
+        return packet(0, 4 + annexB.length).putInt((int) milliseconds).put(annexB).array();
     }
 
     static byte[] packetize(byte[] annexB, long milliseconds) throws IOException {

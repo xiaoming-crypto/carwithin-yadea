@@ -6,13 +6,16 @@ import Foundation
 struct ProjectionActivity: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         var phase: Phase
+        var battery: [String] = []
+        var showsBattery = false
     }
 
     enum Phase: String, Codable, Hashable {
-        case connecting, video, reconnecting
+        case connecting, video, reconnecting, battery
 
         var symbol: String {
             switch self {
+            case .battery: "battery.50"
             case .connecting: "wifi"
             case .video: "car.side.fill"
             case .reconnecting: "arrow.clockwise"

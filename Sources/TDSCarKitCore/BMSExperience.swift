@@ -76,6 +76,37 @@ public enum BMSSelectionPolicy {
     }
 }
 
+/// A peripheral keeps the row where it was first seen until the next scan.
+struct BMSScanResults {
+    struct Device: Equatable {
+        let id: UUID
+        let name: String?
+        let family: BMSFamily?
+    }
+
+    private(set) var devices: [Device] = []
+    private var indices: [UUID: Int] = [:]
+    private(set) var signalStrength: [UUID: Int] = [:]
+    var count: Int { devices.count }
+
+    subscript(id: UUID) -> Device? {
+        indices[id].map { devices[$0] }
+    }
+
+    mutating func record(id: UUID, name: String?, family: BMSFamily?, rssi: Int) {
+        let name = name.flatMap { $0.isEmpty ? nil : $0 }
+        if rssi != 127 { signalStrength[id] = rssi } // 127 means unavailable.
+        if let index = indices[id] {
+            let previous = devices[index]
+            let updated = Device(id: id, name: name ?? previous.name, family: family ?? previous.family)
+            if updated != previous { devices[index] = updated }
+        } else {
+            indices[id] = devices.count
+            devices.append(Device(id: id, name: name, family: family))
+        }
+    }
+}
+
 /// Only valid per-cell voltages contribute to extrema; preserve missing slot positions.
 public struct BMSCellSummary: Equatable {
     public let cells: [Double?]

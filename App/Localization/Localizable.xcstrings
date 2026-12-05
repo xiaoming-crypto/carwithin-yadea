@@ -1,6 +1,468 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+  "网络或仪表设置已改变，请重新启动 CarPlay。": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "The network or cluster settings changed. Restart CarPlay."
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "网络或仪表设置已改变，请重新启动 CarPlay。"
+        }
+      }
+    }
+  },
+  "仪表连接中断，正在自动恢复…": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Cluster disconnected. Recovering projection…"
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "仪表连接中断，正在自动恢复…"
+        }
+      }
+    }
+  },
+  "正在重新连接仪表（{1}/{2}）…": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Reconnecting to the cluster ({1}/{2})…"
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "正在重新连接仪表（{1}/{2}）…"
+        }
+      }
+    }
+  },
+  "仪表已重新连接，等待 CarPlay 画面…": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Cluster reconnected. Waiting for a CarPlay picture…"
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "仪表已重新连接，等待 CarPlay 画面…"
+        }
+      }
+    }
+  },
+  "仪表连接恢复失败，请重新启动 CarPlay。": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Could not restore the cluster connection. Restart CarPlay."
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "仪表连接恢复失败，请重新启动 CarPlay。"
+        }
+      }
+    }
+  },
+  "请停车并退出凯越官方 App，加入仪表 Wi-Fi，在仪表打开互联页面后启动 CarPlay。默认 IP 为 192.168.13.1，视频端口为 11111，控制端口为 11113。请使用 iPhone 操作，声音由 iPhone 或蓝牙设备输出。仪表连接中断时请稍候，自动恢复失败后请重新启动 CarPlay。": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "While parked, exit the official KOVE app, join the instrument cluster's Wi-Fi, open the projection screen on the cluster, and start CarPlay. The default IP address is 192.168.13.1, with video on port 11111 and control on port 11113. Use your iPhone for interaction. Audio is played through your iPhone or a Bluetooth device. If the cluster disconnects, wait for recovery. Restart CarPlay if recovery fails."
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "请停车并退出凯越官方 App，加入仪表 Wi-Fi，在仪表打开互联页面后启动 CarPlay。默认 IP 为 192.168.13.1，视频端口为 11111，控制端口为 11113。请使用 iPhone 操作，声音由 iPhone 或蓝牙设备输出。仪表连接中断时请稍候，自动恢复失败后请重新启动 CarPlay。"
+        }
+      }
+    }
+  },
+  "经典": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Classic"
+        }
+      }
+    }
+  },
+  "Siri＋主页": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Siri + Home"
+        }
+      }
+    }
+  },
+  "自定义": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Custom"
+        }
+      }
+    }
+  },
+  "音量＋": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Volume Up"
+        }
+      }
+    }
+  },
+  "音量－": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Volume Down"
+        }
+      }
+    }
+  },
+  "双击音量＋": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Double-press Volume Up"
+        }
+      }
+    }
+  },
+  "双击音量－": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Double-press Volume Down"
+        }
+      }
+    }
+  },
+  "不映射": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Unassigned"
+        }
+      }
+    }
+  },
+  "自定义按键": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Custom buttons"
+        }
+      }
+    }
+  },
+  "双击设为不映射时，对应的单击立即执行。": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "When double-press is unassigned, the corresponding single press runs immediately."
+        }
+      }
+    }
+  },
+  "设置按档位保存。经典模式单击上下移动，双击确认或返回。Siri＋主页模式下，单击音量＋唤出 Siri，单击音量－回主页。": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Settings are saved per profile. In Classic, a single press moves focus and a double press selects or goes back. In Siri + Home, Volume Up opens Siri and Volume Down goes Home."
+        }
+      }
+    }
+  },
+  "单击上下／双击确认返回": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Tap to navigate / Double-tap to select or go back"
+        }
+      }
+    }
+  },
+  "单击 Siri／返回": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Tap for Siri / Back"
+        }
+      }
+    }
+  },
+  "经典模式单击移动焦点，双击确认或返回。使用单击模式时，音量＋执行所选动作，音量－返回。设置按档位保存。": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "In classic mode, tap to move focus and double-tap to select or go back. In single-press modes, Volume Up performs the selected action and Volume Down goes back. Settings are saved per profile."
+        }
+      }
+    }
+  },
+  "音量自动拨回": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Restore volume after button presses"
+        }
+      }
+    }
+  },
+  "启用自动拨回时沿用当前音量。若已到 0% 或 100%，向内调约两档，按键后回到该音量。需要手动调音量时，先关闭自动拨回。": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Auto-restore uses the current volume. At 0% or 100%, it moves about two steps inward and returns there after each press. Turn off auto-restore before adjusting the volume manually."
+        }
+      }
+    }
+  },
+  "BMS 读取已关闭": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "BMS reading is off"
+        }
+      }
+    }
+  },
+  "读取 BMS 数据": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Read BMS data"
+        }
+      }
+    }
+  },
+  "数据显示": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Data display"
+        }
+      }
+    }
+  },
+  "在悬浮窗显示 BMS": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Show BMS in the overlay"
+        }
+      }
+    }
+  },
+  "在实时活动显示 BMS": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Show BMS in the Live Activity"
+        }
+      }
+    }
+  },
+  "未选项目时默认显示电量。开启 BMS 读取后，没有有效读数时会显示等待电池数据。": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Battery level is shown by default. When BMS reading is enabled, the Live Activity shows a waiting state until valid data arrives."
+        }
+      }
+    }
+  },
+  "单击确认／返回": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Single press to select or go back"
+        }
+      }
+    }
+  },
+  "系统音量": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "System volume"
+        }
+      }
+    }
+  },
+  "音量键单击移动焦点，双击确认或返回。开启单击确认／返回后，音量＋确认，音量－返回。设置按档位保存。": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Tap to move focus, or double-tap to select or go back. With single-press actions enabled, Volume Up selects and Volume Down goes back. Settings are saved per profile."
+        }
+      }
+    }
+  },
+  "兼容模式通过音量变化判断按键。到顶或到底时，可把系统音量调回中段，再继续使用车把键。": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "This mode detects changes in volume. When the volume reaches either limit, move the slider back toward the middle to continue using the handlebar controls."
+        }
+      }
+    }
+  },
+  "灵动岛与实时活动": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Dynamic Island and Live Activities"
+        }
+      }
+    }
+  },
+  "显示实时活动": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Show Live Activity"
+        }
+      }
+    }
+  },
+  "BMS 显示内容": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "BMS data to display"
+        }
+      }
+    }
+  },
+  "只显示已开启 BMS 并收到的有效读数。灵动岛优先显示第一个可用项目，展开可查看全部。": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Only fresh readings from an enabled BMS are shown. The Dynamic Island uses the first available item. Expand it to see all selected readings."
+        }
+      }
+    }
+  },
+  "车把按键（实验）": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Handlebar controls (experimental)"
+        }
+      }
+    }
+  },
+  "蓝牙车把按键": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Bluetooth handlebar control"
+        }
+      }
+    }
+  },
+  "当前档位使用极核仪表按键。上下键移动焦点，确认键选择，长按确认唤出 Siri。": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "This profile uses ZEEHO dashboard button events. Up and Down move focus, Confirm selects, and holding Confirm opens Siri."
+        }
+      }
+    }
+  },
+  "设置按档位保存。连接蓝牙音频后，音量键单击移动、双击确认或返回；上一首和下一首在系统将媒体指令交给 CarWithin 时可移动焦点。": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Settings are saved per profile. On a Bluetooth audio route, volume presses move focus and double presses select or go back. Previous and Next move focus if iOS routes those commands to CarWithin."
+        }
+      }
+    }
+  },
+  "音量键控制": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Volume button control"
+        }
+      }
+    }
+  },
+  "上一首／下一首控制": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Previous and Next button control"
+        }
+      }
+    }
+  },
     "首驱5寸 H.264": {
       "extractionState": "manual",
       "localizations": {
@@ -8593,18 +9055,18 @@
         }
       }
     },
-    "只读实时帧；沿用已验证的 ANT 通道。" : {
+    "依次尝试 ANT 蓝牙通道，收到校验有效的实时帧后显示读数。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Read-only live frames using the existing ANT channel."
+            "value" : "Tries the available ANT Bluetooth channels and displays readings after a live frame passes validation."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "只读实时帧；沿用已验证的 ANT 通道。"
+            "value" : "依次尝试 ANT 蓝牙通道，收到校验有效的实时帧后显示读数。"
           }
         }
       }

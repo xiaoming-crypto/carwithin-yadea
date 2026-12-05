@@ -116,9 +116,12 @@ public struct ANTBMSSample: Equatable {
 }
 
 /// Streaming realtime-only ANT decoder. No control, parameter-write, auth, or
-/// MOS switching commands are exposed. CRC covers address through payload.
+/// MOS switching commands are exposed. Modern and legacy frames validate their own checksums.
 public struct ANTBMSProtocol {
     public static let realtimeRequest = Data([0x7e, 0xa1, 0x01, 0, 0, 0xf5, 0x58, 0x62, 0xaa, 0x55])
+    static let legacyRealtimeRequest = Data([0xdb, 0xdb, 0, 0, 0, 0])
+    enum Format { case modern, legacy }
+    private(set) var format: Format?
     public static let maximumBufferedBytes = 4096
     private var bytes: [UInt8] = []
     public var bufferedByteCount: Int { bytes.count }
@@ -140,6 +143,21 @@ public struct ANTBMSProtocol {
         }
         var readings: [ANTBMSReading] = []
         while bytes.count >= 6 {
+            if bytes.starts(with: [0xaa, 0x55, 0xaa, 0xff]) {
+                guard bytes.count >= 140 else { break }
+                let frame = BMSBytes(Array(bytes.prefix(140)))
+                let sum = frame.b[4..<138].reduce(UInt16(0)) { $0 &+ UInt16($1) }
+                guard Int(sum) == frame.be16(138) else {
+                    bytes.removeFirst()
+                    continue
+                }
+                if let reading = Self.decodeLegacy(frame) {
+                    format = .legacy
+                    readings.append(reading)
+                }
+                bytes.removeFirst(140)
+                continue
+            }
             guard bytes[0] == 0x7e, bytes[1] == 0xa1 || bytes[1] == 0xc1,
                   bytes[2] == 0x11, bytes[3] == 0, bytes[4] == 0 else {
                 bytes.removeFirst(); continue
@@ -152,6 +170,7 @@ public struct ANTBMSProtocol {
                 bytes.removeFirst(); continue
             }
             if let reading = ANTBMSReading.decode(Data(bytes[6..<(6 + length)])) {
+                format = .modern
                 readings.append(reading)
             }
             // A combined response can put another segment before AA55. Its bytes
@@ -159,5 +178,29 @@ public struct ANTBMSProtocol {
             bytes.removeFirst(body)
         }
         return readings
+    }
+
+    // 140-byte status layout documented by syssi/esphome-ant-bms, components/ant_bms_old_ble.
+    private static func decodeLegacy(_ frame: BMSBytes) -> ANTBMSReading? {
+        let cellCount = frame.u8(123)
+        let voltage = Double(frame.be16(4)) / 10
+        let soc = frame.u8(74)
+        guard (1...32).contains(cellCount), voltage > 0, voltage <= 650, soc <= 100 else { return nil }
+        var fields = BMSValues()
+        fields.voltage = voltage
+        fields.current = Double(frame.bi32(70)) / 10
+        fields.power = frame.bi32(111)
+        fields.soc = soc
+        fields.capacity = Double(frame.be32(75)) / 1_000_000
+        fields.remaining = Double(frame.be32(79)) / 1_000_000
+        fields.cells = (0..<cellCount).map {
+            let millivolts = frame.be16(6 + 2 * $0)
+            return (500...6000).contains(millivolts) ? Double(millivolts) / 1000 : nil
+        }
+        fields.temperatures = (0..<6).map {
+            let degrees = frame.bi16(91 + 2 * $0)
+            return (-50...200).contains(degrees) ? Double(degrees) : nil
+        }
+        return fields.reading(.ant)
     }
 }

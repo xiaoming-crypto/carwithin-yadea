@@ -73,12 +73,12 @@ internal class XiaohaBattery(context: Context, private val draw: (BmsReading?) -
         refreshCard()
     }
 
-    fun stop() {
+    fun stop(clearResults: Boolean = true) {
         val current = callback
         callback = null
         if (current != null) runCatching { adapter?.bluetoothLeScanner?.stopScan(current) }
         main.removeCallbacks(expiry)
-        mutableState.value = state.value.copy(scanning = false, readings = emptyList(), message = "")
+        mutableState.value = state.value.copy(scanning = false, readings = if (clearResults) emptyList() else state.value.readings, message = "")
         draw(null)
     }
 

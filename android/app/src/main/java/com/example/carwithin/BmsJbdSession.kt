@@ -1,10 +1,14 @@
 package com.example.carwithin
 
 // JBD read and module authentication from the CarWithin iOS maibms adapter (MIT).
-internal class JbdBmsSession(private val password: String) : BmsReadSession {
+internal class JbdBmsSession(private val password: String, mac: String = "") : BmsReadSession {
     private var pending = 0
     private var sent = 0L
     private var command = 3
+    private val address = mac.takeIf { it.matches(Regex("(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}")) }
+        ?.split(':')?.map { it.toInt(16).toByte() }?.toByteArray()
+    private var legacy = false
+    private var challenge = 0
     private var authenticated = false
     private var triedLogin = false
     private var halted = false
@@ -19,18 +23,27 @@ internal class JbdBmsSession(private val password: String) : BmsReadSession {
         if (halted) return null
         if (pending != 0) {
             if (now - sent < 3000) return null
-            if (pending == 0x15) {
-                rejectLogin()
-                return null
+            if (pending >= 0x15) {
+                retryLegacy()
+                if (halted) return null
             }
             if (pending == 3) tryLogin()
-            else command = 3
+            else if (pending < 0x15) command = 3
         }
         pending = command
         sent = now
         buffer = ByteArray(0)
-        if (command == 0x15) {
-            val body = byteArrayOf(0x15, 6) + password.toByteArray(Charsets.US_ASCII)
+        if (command >= 0x15) {
+            val pass = password.toByteArray(Charsets.US_ASCII)
+            val payload = when (command) {
+                0x15 -> if (legacy) "000000".toByteArray(Charsets.US_ASCII) else pass
+                0x17 -> byteArrayOf()
+                0x18 -> checkNotNull(address).mapIndexed { index, byte ->
+                    ((byte.toInt() xor pass[index].toInt()) + challenge).toByte()
+                }.toByteArray()
+                else -> error("Invalid authentication stage")
+            }
+            val body = byteArrayOf(command.toByte(), payload.size.toByte()) + payload
             return byteArrayOf(-1, -86) + body + body.sumOf { it.toInt() }.toByte()
         }
         return byteArrayOf(-35, -91, command.toByte(), 0, -1, (-command).toByte(), 0x77)
@@ -41,15 +54,21 @@ internal class JbdBmsSession(private val password: String) : BmsReadSession {
         buffer = (buffer + bytes).takeLast(520).toByteArray()
         while (buffer.size >= 4) {
             val d = BmsBytes(buffer)
-            if (pending == 0x15 && d.u(0) == 255 && d.u(1) == 170) {
-                if (d.u(2) != 0x15 || d.u(3) != 1) { discard(1); continue }
+            if (pending >= 0x15 && d.u(0) == 255 && d.u(1) == 170) {
+                if (d.u(2) != pending || d.u(3) != 1) { discard(1); continue }
                 if (buffer.size < 6) break
                 if (((d.u(2) + d.u(3) + d.u(4)) and 255) != d.u(5)) { discard(1); continue }
                 pending = 0
-                if (d.u(4) == 0 || d.u(4) == 2) {
-                    authenticated = true
-                    command = 3
-                } else rejectLogin()
+                val status = d.u(4)
+                when (command) {
+                    0x15 -> when {
+                        status == 0 && legacy -> command = 0x17
+                        status == 0 || status == 2 -> loginSucceeded()
+                        else -> retryLegacy()
+                    }
+                    0x17 -> { challenge = status; command = 0x18 }
+                    0x18 -> if (status == 0) loginSucceeded() else rejectLogin()
+                }
                 break
             }
             if (d.u(0) != 0xdd || d.u(1) !in listOf(3, 4, 5, 0x80, 0x83)) { discard(1); continue }
@@ -99,9 +118,23 @@ internal class JbdBmsSession(private val password: String) : BmsReadSession {
         } else command = 3
     }
 
+    private fun loginSucceeded() {
+        authenticated = true
+        command = 3
+    }
+
+    private fun retryLegacy() {
+        if (address == null || legacy) {
+            rejectLogin()
+        } else {
+            legacy = true
+            command = 0x15
+        }
+    }
+
     private fun rejectLogin() {
         halted = true
-        error = "嘉佰达登录失败，请核对设备密码"
+        error = "嘉佰达登录失败，请核对设备密码和旧模块的真实 MAC"
     }
 }
 

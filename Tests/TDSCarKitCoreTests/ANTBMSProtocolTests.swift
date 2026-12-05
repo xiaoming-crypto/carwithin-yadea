@@ -22,6 +22,64 @@ final class ANTBMSProtocolTests: XCTestCase {
         return bytes
     }
 
+    // Synthetic legacy layout. Use explicit byte values to check byte order, signed fields and sensor indexes.
+    private func legacyFrame(cellCount: UInt8 = 3, soc: UInt8 = 64) -> Data {
+        var bytes = [UInt8](repeating: 0, count: 140)
+        bytes.replaceSubrange(0..<12, with: [0xaa, 0x55, 0xaa, 0xff, 0, 111, 0x0e, 0x74, 0, 0, 0x0e, 0x88])
+        bytes.replaceSubrange(70..<74, with: [0xff, 0xff, 0xff, 0xe7])
+        bytes[74] = soc
+        bytes.replaceSubrange(75..<83, with: [0x00, 0x98, 0x96, 0x80, 0, 0x61, 0xa8, 0])
+        bytes.replaceSubrange(91..<103, with: [0xff, 0xfb, 0, 21, 0, 22, 0, 23, 0x7f, 0xff, 0, 25])
+        bytes.replaceSubrange(111..<115, with: [0xff, 0xff, 0xff, 0xe4])
+        bytes[123] = cellCount
+        let sum = bytes[4..<138].reduce(UInt16(0)) { $0 &+ UInt16($1) }
+        bytes[138] = UInt8(sum >> 8)
+        bytes[139] = UInt8(truncatingIfNeeded: sum)
+        return Data(bytes)
+    }
+
+    func testLegacyStatusSurvivesAllFragmentBoundariesAndReportsOnlyAvailableFields() throws {
+        let frame = legacyFrame()
+        for split in 0...frame.count {
+            var parser = ANTBMSProtocol()
+            let readings = parser.append(frame.prefix(split)) + parser.append(frame.dropFirst(split))
+            XCTAssertEqual(readings.count, 1, "split at \\(split)")
+            let value = try XCTUnwrap(readings.first)
+            XCTAssertEqual(value.cells, [3.7, nil, 3.72])
+            XCTAssertEqual(value.temperatures, [-5, 21, 22, 23, nil, 25])
+            XCTAssertEqual(value.voltage, 11.1, accuracy: 0.001)
+            XCTAssertEqual(value.current, -2.5)
+            XCTAssertEqual(value.power, -28)
+            XCTAssertEqual(value.stateOfCharge, 64)
+            XCTAssertEqual(value.capacityAh, 10)
+            XCTAssertEqual(value.remainingAh, 6.4, accuracy: 0.001)
+            XCTAssertNil(value.mosTemperature)
+            XCTAssertFalse(value.available.contains("protection"))
+        }
+    }
+
+    func testReadOnlyANTProbeWaitsForValidTelemetryBeforeKeepingAFormat() {
+        let session = BMSReadOnlyProtocol(family: .ant)
+        let legacyRequest = Data([0xdb, 0xdb, 0, 0, 0, 0])
+        XCTAssertEqual(session.nextRequest(now: 0), ANTBMSProtocol.realtimeRequest)
+        XCTAssertNil(session.nextRequest(now: 0.5))
+        XCTAssertEqual(session.nextRequest(now: 3.1), legacyRequest)
+        var corrupt = legacyFrame()
+        corrupt[12] ^= 1
+        XCTAssertTrue(session.append(corrupt + legacyFrame(cellCount: 33) + legacyFrame(soc: 101), now: 3.2).isEmpty)
+        XCTAssertEqual(session.nextRequest(now: 6.2), ANTBMSProtocol.realtimeRequest)
+        XCTAssertEqual(session.append(legacyFrame(), now: 6.3).count, 1)
+        XCTAssertEqual(session.nextRequest(now: 7.3), legacyRequest)
+        XCTAssertEqual(session.nextRequest(now: 10.4), legacyRequest)
+        XCTAssertFalse(session.permitsRequest(Data([0xdb, 0xdb, 0, 0, 0, 1])))
+
+        let modern = BMSReadOnlyProtocol(family: .ant)
+        _ = modern.nextRequest(now: 0)
+        XCTAssertEqual(modern.append(recorded, now: 0.2).count, 1)
+        XCTAssertEqual(modern.nextRequest(now: 1), ANTBMSProtocol.realtimeRequest)
+        XCTAssertEqual(modern.nextRequest(now: 4.1), ANTBMSProtocol.realtimeRequest)
+    }
+
     func testQueryMatchesRecordedReadOnlyCommand() {
         XCTAssertEqual(ANTBMSProtocol.realtimeRequest, Data([0x7e, 0xa1, 1, 0, 0, 0xf5, 0x58, 0x62, 0xaa, 0x55]))
         XCTAssertEqual(ANTBMSProtocol.crc16(ANTBMSProtocol.realtimeRequest[1..<6]), 0x6258)

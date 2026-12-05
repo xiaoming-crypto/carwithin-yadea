@@ -8,7 +8,7 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
     public enum Scale { FIT, CROP, STRETCH }
     /** DIRECT sends the private RTP straight to UDP 5012 (five-inch / 4.3-inch). KCP wraps it in
      *  the ikcp conv=3 reliable layer the seven-inch meter requires on the same port. */
-    public enum Transport { DIRECT, KCP, TAILING_TCP, ZEEHO_TCP, YUNMO_TCP, KOVE_450RR_TCP, SHOUQU_JPEG_TCP, SHOUQU_SQ_TCP, ZEEHO_SE_PLUS_TCP, ZEEHO_AE2_TCP }
+    public enum Transport { DIRECT, KCP, TAILING_TCP, ZEEHO_TCP, YUNMO_TCP, KOVE_450RR_TCP, SHOUQU_JPEG_TCP, SHOUQU_SQ_TCP, ZEEHO_SE_PLUS_TCP, ZEEHO_AE2_TCP, KOVE_800X_EY_TCP, EASYCONN_TCP, NS150LA_TCP, NS150GX_TCP, NS125LA_TCP, RT150E_TCP }
     public StreamProfile(int width,int height,int fps,int bitrate,int rotation,Scale scale) {
         this(width,height,fps,bitrate,rotation,scale,Codec.H264,80,Transport.DIRECT);
     }
@@ -41,15 +41,34 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
     public static StreamProfile zeehoAe2(){
         return new StreamProfile(1024,480,25,2500000,0,Scale.FIT,Codec.H264,80,Transport.ZEEHO_AE2_TCP);
     }
+    public static StreamProfile easyConn(int width,int height,int fps,int bitrate) {
+        return new StreamProfile(width,height,fps,bitrate,0,Scale.FIT,Codec.H264,80,Transport.EASYCONN_TCP);
+    }
+    public static StreamProfile easyConn(int width,int height,int fps,int bitrate,Transport variant) {
+        return new StreamProfile(width,height,fps,bitrate,0,Scale.FIT,Codec.H264,80,variant);
+    }
+    boolean hondaWake(){return transport==Transport.NS150LA_TCP || transport==Transport.NS150GX_TCP;}
+    boolean hondaTft(){return transport==Transport.NS125LA_TCP || transport==Transport.RT150E_TCP;}
+    boolean easyConn(){return transport==Transport.EASYCONN_TCP || hondaWake() || hondaTft();}
+    String pxcPackage(String fallback) {
+        return transport==Transport.RT150E_TCP ? "net.easyconn.carman.easyride" :
+            hondaWake() || hondaTft() ? "com.sundirohonda.app" : fallback;
+    }
     public static StreamProfile kove625x(){return yunmo(640,480);}
     public static StreamProfile shouqu43(){
         return new StreamProfile(480,208,5,1500000,0,Scale.FIT,Codec.JPEG,65,Transport.SHOUQU_JPEG_TCP);
     }
+    public static StreamProfile shouqu5Jpeg(){
+        return new StreamProfile(800,480,5,1500000,0,Scale.FIT,Codec.JPEG,65,Transport.SHOUQU_JPEG_TCP);
+    }
     public static StreamProfile shouquSq(int width,int height){
-        return new StreamProfile(width,height,20,2000000,0,Scale.FIT,Codec.H264,80,Transport.SHOUQU_SQ_TCP);
+        return new StreamProfile(width,height,20,width==800?320000:2000000,0,Scale.FIT,Codec.H264,80,Transport.SHOUQU_SQ_TCP);
     }
     public static StreamProfile kove450RR(){
         return new StreamProfile(640,352,30,2000000,0,Scale.FIT,Codec.H264,80,Transport.KOVE_450RR_TCP);
+    }
+    public static StreamProfile kove800XHard(){
+        return new StreamProfile(592,800,30,2500000,0,Scale.FIT,Codec.H264,80,Transport.KOVE_800X_EY_TCP);
     }
     public static StreamProfile moriniXCape1200(){return yunmo(1024,464);}
     private static StreamProfile yunmo(int width,int height){

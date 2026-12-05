@@ -2,29 +2,12 @@
 // Source pinned to 6bbb5d64ef823385df5f5b8dd54580594a604ba5. See LICENSES/maibms-MIT.txt.
 import Foundation
 
-struct BMSBytes {
-    let b: [UInt8]
-    init(_ b: [UInt8]) { self.b = b }
-    func u8(_ i: Int) -> Int { Int(b[i]) }
-    func le16(_ i: Int) -> Int { u8(i) | u8(i + 1) << 8 }
-    func be16(_ i: Int) -> Int { u8(i) << 8 | u8(i + 1) }
-    func le32(_ i: Int) -> UInt32 { UInt32(le16(i)) | UInt32(le16(i + 2)) << 16 }
-    func be32(_ i: Int) -> UInt32 { UInt32(be16(i)) << 16 | UInt32(be16(i + 2)) }
-    func li16(_ i: Int) -> Int { Int(Int16(bitPattern: UInt16(le16(i)))) }
-    func bi16(_ i: Int) -> Int { Int(Int16(bitPattern: UInt16(be16(i)))) }
-    func li32(_ i: Int) -> Int { Int(Int32(bitPattern: le32(i))) }
-    func bi32(_ i: Int) -> Int { Int(Int32(bitPattern: be32(i))) }
-    func float(_ i: Int) -> Double { Double(Float(bitPattern: le32(i))) }
-    func text(_ i: Int, _ count: Int) -> String {
-        String(bytes: b[i..<min(b.count, i + count)].prefix { $0 != 0 }.filter { (32...126).contains($0) }, encoding: .ascii)?.trimmingCharacters(in: .whitespaces) ?? ""
-    }
-}
-
 /// Main-queue session engine. One request in flight; no setters, calibration or MOS commands.
 public final class BMSReadOnlyProtocol {
     public let family: BMSFamily
     public internal(set) var error: String?
     var ant = ANTBMSProtocol()
+    private var antProbe: ANTBMSProtocol.Format = .modern
     private var dl: BMSDLSession?
     var buffer: [UInt8] = []
     var pending: Int?
@@ -107,6 +90,8 @@ public final class BMSReadOnlyProtocol {
         pending = nil; buffer.removeAll()
         error = "\(family.shortName) 读取超时"
         switch family {
+        case .ant where ant.format == nil:
+            antProbe = antProbe == .modern ? .legacy : .modern
         case .yanyang:
             if yyLayout == 0 {
                 if command == 63 { yyProbe += 1 }
@@ -134,7 +119,9 @@ public final class BMSReadOnlyProtocol {
         let bytes: [UInt8]; let command: Int
         switch family {
         case .ant:
-            bytes = Array(ANTBMSProtocol.realtimeRequest); command = 1
+            let format = ant.format ?? antProbe
+            bytes = Array(format == .modern ? ANTBMSProtocol.realtimeRequest : ANTBMSProtocol.legacyRealtimeRequest)
+            command = 1
         case .jbd:
             if (1...4).contains(authStage) {
                 command = [0, 0x15, 0x15, 0x17, 0x18][authStage]
@@ -187,7 +174,7 @@ public final class BMSReadOnlyProtocol {
         switch family {
         case .xiaoha: return false
         case .dl: return BMSDLSession.permitsHandshake(data)
-        case .ant: return data == ANTBMSProtocol.realtimeRequest
+        case .ant: return data == ANTBMSProtocol.realtimeRequest || data == ANTBMSProtocol.legacyRealtimeRequest
         case .jbd:
             if b.count == 7, b[0] == 0xdd, b[1] == 0xa5, (3...5).contains(b[2]) {
                 return b == [0xdd,0xa5,b[2],0,0xff,UInt8(truncatingIfNeeded: -Int(b[2])),0x77]

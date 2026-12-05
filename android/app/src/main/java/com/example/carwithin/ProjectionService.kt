@@ -12,6 +12,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import java.net.Inet4Address
 import android.os.Binder
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -49,7 +50,7 @@ internal data class ProjectionState(
     val outputRunning: Boolean = false,
     val testPattern: Boolean = false,
     val fps: Int = DEFAULT_CARLIFE_FPS,
-    val model: InstrumentModel = InstrumentModel.NINEBOT_FIVE,
+    val model: InstrumentModel = InstrumentModel.BROWSER,
     val logs: List<String> = emptyList(),
     val browserUrl: String? = null,
     val browserSound: Boolean = false,
@@ -68,20 +69,100 @@ class ProjectionService : Service() {
     private val mutableState = MutableStateFlow(ProjectionState())
     internal val state = mutableState.asStateFlow()
     private val preview = VideoPreview()
+    private val batteryPrefs by lazy { getSharedPreferences("bms_connection", MODE_PRIVATE) }
+    private val batteryEnabledState by lazy { MutableStateFlow(batteryPrefs.getBoolean("enabled", false)) }
+    internal val batteryEnabled get() = batteryEnabledState.asStateFlow()
+    private val batteryDeviceState by lazy {
+        val id = batteryPrefs.getString("id", null)
+        val name = batteryPrefs.getString("name", null)
+        val remembered = if (id != null && name != null) {
+            RememberedBattery(id, name, batteryPrefs.getString("protocol", null))
+        } else {
+            getSharedPreferences("xiaoha_battery", MODE_PRIVATE).getString("device", null)
+                ?.let { RememberedBattery("xiaoha/$it", it, null) }
+        }
+        MutableStateFlow(remembered)
+    }
+    internal val rememberedBattery get() = batteryDeviceState.asStateFlow()
+
+    private val stopBatteryDiscoveryTask = Runnable { stopBatteryDiscovery() }
+    internal fun findBatteryDevices() {
+        if (!batteryEnabledState.value) return
+        bms.stopScan()
+        bms.start()
+        xiaoha.start()
+        main.removeCallbacks(stopBatteryDiscoveryTask)
+        main.postDelayed(stopBatteryDiscoveryTask, 15000)
+    }
+
+    internal fun stopBatteryDiscovery() {
+        main.removeCallbacks(stopBatteryDiscoveryTask)
+        bms.stopScan()
+        if (batteryDeviceState.value?.id?.startsWith("xiaoha/") != true) xiaoha.stop(clearResults = false)
+    }
+
+    internal fun setBatteryReading(enabled: Boolean) {
+        batteryPrefs.edit().putBoolean("enabled", enabled).apply()
+        batteryEnabledState.value = enabled
+        batteryCard.setReadingEnabled(enabled, batteryDeviceState.value?.name)
+        if (!enabled) {
+            main.removeCallbacks(stopBatteryDiscoveryTask)
+            bms.stopScan()
+            bms.disconnect()
+            xiaoha.stop()
+        }
+    }
+
+    internal fun rememberBattery(device: BmsDevice) {
+        rememberBattery(RememberedBattery(device.device.address, device.label, device.protocol.name))
+        xiaoha.stop()
+        batteryCard.read(device.label, null)
+        bms.connect(device)
+    }
+
+    internal fun rememberXiaoha(identity: String) {
+        rememberBattery(RememberedBattery("xiaoha/$identity", identity, null))
+        bms.stopScan()
+        bms.disconnect()
+        batteryCard.read(identity, null)
+        xiaoha.select(identity)
+        xiaoha.start()
+    }
+
+    private fun rememberBattery(device: RememberedBattery) {
+        batteryDeviceState.value = device
+        batteryPrefs.edit().putString("id", device.id).putString("name", device.name)
+            .putString("protocol", device.protocol).apply()
+    }
+
+    internal fun resumeRememberedBattery(): Boolean {
+        val device = batteryDeviceState.value ?: return false
+        if (!batteryEnabledState.value) return false
+        if (device.protocol == null) xiaoha.start()
+        else bms.start { candidate ->
+            if (candidate.device.address == device.id && candidate.protocol.name == device.protocol) rememberBattery(candidate)
+        }
+        return true
+    }
     internal val batteryCard by lazy { BatteryCard(this, preview::setBatteryCard) }
     internal val batteryHistory by lazy { BatteryRideHistory(this) }
     internal val xiaoha: XiaohaBattery by lazy {
         XiaohaBattery(this) {
             val source = xiaoha.state.value
-            batteryCard.read(if (source.selected != null && source.scanning) "小哈" else "", it)
-            batteryHistory.read(source.selected?.let { id -> "xiaoha/$id" }.orEmpty(), it)
+            val id = source.selected?.let { id -> "xiaoha/$id" }.orEmpty()
+            if (batteryEnabledState.value && batteryDeviceState.value?.id == id) {
+                batteryCard.read("小哈", it)
+                batteryHistory.read(id, it)
+            }
         }
     }
     internal val bms: BmsBattery by lazy {
         BmsBattery(this) {
             val source = bms.state.value
-            batteryCard.read(source.connected.orEmpty(), it)
-            batteryHistory.read(source.address.orEmpty(), it)
+            if (batteryEnabledState.value && batteryDeviceState.value?.id == source.address) {
+                batteryCard.read(source.connected.orEmpty(), it)
+                batteryHistory.read(source.address.orEmpty(), it)
+            }
         }
     }
     private var previewSurface: Surface? = null
@@ -118,6 +199,7 @@ class ProjectionService : Service() {
                 vehicleLabel = settings.getString("vehicle_label", "").orEmpty())
         }
         vehicleBle = NinebotVehicleBle(this, ::record, ::vehicleNavigationChanged)
+        vehicleBle.useSize(state.value.model)
         p2p = P2pController(this, object : P2pController.Listener {
             override fun log(message: String) = record(message)
             override fun peers(peers: List<WifiP2pDevice>) = mutableState.update { it.copy(peers = peers) }
@@ -149,6 +231,10 @@ class ProjectionService : Service() {
         })
         val notifications = getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(NotificationChannel(CHANNEL, "投屏会话", NotificationManager.IMPORTANCE_LOW))
+        batteryCard.setReadingEnabled(batteryEnabledState.value, batteryDeviceState.value?.name)
+        if (batteryEnabledState.value && NinebotVehicleBle.permissions(true).all {
+                checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            }) resumeRememberedBattery()
     }
 
     override fun onBind(intent: Intent): IBinder = LocalBinder()
@@ -176,6 +262,7 @@ class ProjectionService : Service() {
         mutableState.update {
             it.copy(model = model, peers = emptyList(), connection = "仪表未连接", output = "投屏未开始")
         }
+        vehicleBle.useSize(model)
         settings.edit().putString("model", model.name).apply()
     }
 
@@ -213,7 +300,7 @@ class ProjectionService : Service() {
                 val ip = candidate.gateway as? Inet4Address
                 ip?.takeIf { candidate.isDefaultRoute && (address == null || ip.hostAddress == address) }
             } ?: return@mapNotNull null
-            if (model.isShouqu) {
+            if (model.usesNamedAp) {
                 val wifi = applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
                 val ssid = runCatching { wifi.connectionInfo.ssid }.getOrNull()?.removeSurrounding("\"")
                 if (!model.matches(ssid)) return@mapNotNull null
@@ -223,7 +310,7 @@ class ProjectionService : Service() {
         }
         val target = candidates.singleOrNull()
         if (target == null) {
-            val hint = if (address == null) "请先加入 DIRECT-WJMT_ 仪表 Wi-Fi，并允许系统读取 Wi-Fi 名称"
+            val hint = if (address == null) "请先加入当前档位对应的仪表 Wi-Fi，并允许系统读取 Wi-Fi 名称"
                 else "请先在系统 Wi-Fi 中加入对应仪表热点（网关 $address）"
             mutableState.update { it.copy(connection = hint) }
             return
@@ -271,7 +358,9 @@ class ProjectionService : Service() {
 
     internal fun displayArea(model: InstrumentModel) =
         requireNotNull(model.profile).let { profile ->
-            OutputDisplayArea.decode(settings.getString("output_area_${model.name}", null))
+            val saved = settings.getString("output_area_${model.name}", null)
+            if (saved == null && model == InstrumentModel.KOVE_800X_HARD) OutputDisplayArea(bottom = 30)
+            else OutputDisplayArea.decode(saved)
                 .bounded(profile.width(), profile.height())
         }
 
@@ -282,10 +371,29 @@ class ProjectionService : Service() {
         settings.edit().putString("output_area_${model.name}", bounded.encode()).apply()
     }
 
-    internal fun startCarLife(withInstrument: Boolean = false, canReconnect: Boolean = false) {
-        if (source != null) return
+    internal fun startCarLife(
+        withInstrument: Boolean = false,
+        canReconnect: Boolean = false,
+        host: LocalCarLifeHost? = null,
+    ): Boolean {
+        if (source != null) return false
         if (state.value.testPattern) stopOutput()
         keepRunning()
+        autoOutput = withInstrument && state.value.model.isInstrument
+        needsVehicleNavigation = autoOutput && state.value.model.supportsVehicleBle && vehicleBle.state.value.saved != null
+        vehicleNavigationReady = false
+        canReconnectVehicleWifi = canReconnect
+        pendingVehicleTarget = null
+        val retryStarterRestart = host == LocalCarLifeHost.BAIDU_CARLIFE && Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+        connectCarLifeSource(host, retryStarterRestart)
+        if (needsVehicleNavigation) {
+            if (vehicleBle.startNavigation()) mutableState.update { it.copy(output = "正在通过蓝牙唤醒九号仪表…") }
+            else mutableState.update { it.copy(output = vehicleBle.state.value.status) }
+        } else if (autoOutput) prepareInstrument(canReconnect)
+        return true
+    }
+
+    private fun connectCarLifeSource(host: LocalCarLifeHost?, retryStarterRestart: Boolean) {
         val browserSize = if (state.value.model == InstrumentModel.BROWSER) {
             settings.getString("browser_preferred_size", null)?.split('×')?.let { parts ->
                 val width = parts.getOrNull(0)?.toIntOrNull() ?: return@let null
@@ -295,31 +403,25 @@ class ProjectionService : Service() {
         } else null
         val session = CarLifeSession(state.value.fps, browserSize?.first ?: InstrumentOutput.WIDTH,
             browserSize?.second ?: InstrumentOutput.HEIGHT,
-            state.value.model == InstrumentModel.BROWSER && state.value.browserSound)
+            state.value.model == InstrumentModel.BROWSER && state.value.browserSound, host, retryStarterRestart)
         source = session
-        autoOutput = withInstrument && state.value.model.isInstrument
-        needsVehicleNavigation = autoOutput && state.value.model.supportsVehicleBle && vehicleBle.state.value.saved != null
-        vehicleNavigationReady = false
-        canReconnectVehicleWifi = canReconnect
-        pendingVehicleTarget = null
         session.attach(previewSurface)
-        mutableState.update { it.copy(carLifeRunning = true, source = "等待 Car+ 的本机 CarLife 连接") }
-        receiver.execute { session.link.connect(45_000) }
-        if (needsVehicleNavigation) {
-            if (vehicleBle.startNavigation()) mutableState.update { it.copy(output = "正在通过蓝牙唤醒九号仪表…") }
-            else mutableState.update { it.copy(output = vehicleBle.state.value.status) }
-        } else if (autoOutput) prepareInstrument(canReconnect)
+        val hostLabel = host?.title ?: "车联组件"
+        val connectTimeout = if (host == LocalCarLifeHost.VIVO_JOVI) 60_000L else 45_000L
+        mutableState.update { it.copy(carLifeRunning = true, source = "等待 ${hostLabel} 的本机 CarLife 连接") }
+        receiver.execute { session.link.connect(connectTimeout) }
         if (state.value.model == InstrumentModel.BROWSER) startBrowser()
+        if (output != null && !state.value.testPattern) session.enableInstrument(true)
         main.postDelayed({
             if (source === session && !session.hasPicture) {
                 receiver.execute { session.link.requestKeyframe() }
             }
-        }, 50_000)
+        }, connectTimeout + 5_000)
         main.postDelayed({
             if (source === session && !session.hasPicture) {
-                finishSource(session, "等待 CarLife 首帧超时，请检查 Car+ 版本和车联界面")
+                finishSource(session, "等待 CarLife 首帧超时，请检查 ${hostLabel} 版本和连接界面")
             }
-        }, 75_000)
+        }, connectTimeout + 30_000)
     }
 
     private fun vehicleNavigationChanged(ready: Boolean, message: String) {
@@ -517,6 +619,7 @@ class ProjectionService : Service() {
         }
         try {
             val avc = BrowserAvcFeed()
+            val browserBattery = BrowserBatteryCard { batteryCard.frame.value }
             lateinit var session: LanPreviewServer
             session = LanPreviewServer(address, preview::browserFrame,
                 touch = { action, x, y -> main.post { if (browser === session) touch(action, x, y) } },
@@ -524,6 +627,7 @@ class ProjectionService : Service() {
                 frameIntervalMs = 1000L / state.value.fps,
                 avc = avc,
                 audio = current.browserAudio,
+                batteryOverlay = browserBattery::png,
                 requestKeyframe = { current.requestFrame() },
                 enableJpeg = { main.post {
                     if (browser === session && !browserUsesJpeg) {
@@ -599,6 +703,7 @@ class ProjectionService : Service() {
     }
 
     override fun onDestroy() {
+        main.removeCallbacks(stopBatteryDiscoveryTask)
         batteryHistory.stop()
         stopBrowser()
         xiaoha.stop()
@@ -617,7 +722,9 @@ class ProjectionService : Service() {
         super.onDestroy()
     }
 
-    private inner class CarLifeSession(fps: Int, requestedWidth: Int, requestedHeight: Int, wifiSound: Boolean) : CarLifeLink.Callback, H264Decoder.Listener {
+    private inner class CarLifeSession(fps: Int, requestedWidth: Int, requestedHeight: Int, wifiSound: Boolean,
+                                       private val host: LocalCarLifeHost?,
+                                       private val retryStarterRestart: Boolean) : CarLifeLink.Callback, H264Decoder.Listener {
         val browserAudio = if (wifiSound) BrowserAudioFeed() else null
         private val mediaAudio = CarLifeAudio(browserAudio, navigation = false)
         private val navigationAudio = CarLifeAudio(null, navigation = true)
@@ -692,7 +799,18 @@ class ProjectionService : Service() {
             }
         }
 
-        override fun onClosed(reason: String) = dispatch { finishSource(this, reason) }
+        private val startedAt = SystemClock.elapsedRealtime()
+
+        override fun onClosed(reason: String) = dispatch {
+            val starterRestarted = retryStarterRestart && SystemClock.elapsedRealtime() - startedAt < 15000 &&
+                reason.startsWith("视频通道断开")
+            if (starterRestarted) {
+                record("三星 CarLife 启动后重置连接，正在重连一次")
+                stopBrowser()
+                close()
+                connectCarLifeSource(host, retryStarterRestart = false)
+            } else finishSource(this, reason)
+        }
         override fun onDecoderReady(width: Int, height: Int) = Unit
         override fun onDecoderError(message: String) = dispatch {
             stopOutput("仪表转码失败 · " + message)

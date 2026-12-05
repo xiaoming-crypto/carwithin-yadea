@@ -55,7 +55,8 @@ struct TailingTests {
                                      width: 448, height: 384, rotation: 0)
         let fourthRefusal = DispatchSemaphore(value: 0)
         let connection = PxcConnection(localIP: address, targetIP: address, phone: phone, dashboard: "NS150LA",
-                                       identityProvider: { identity }, variant: .ns150la, log: { message in
+                                       identityProvider: { identity }, variant: .ns150la,
+                                       acknowledgesInstrumentLog: !delayedProbe, log: { message in
             if delayedProbe {
                 print(message)
                 if message.contains("10930") && message.contains("第 4 次失败") { fourthRefusal.signal() }
@@ -113,6 +114,12 @@ struct TailingTests {
         let weatherAck = try control(main, 0x10630)
         try expect(weatherAck.command == 0x10631 && weatherAck.payload.isEmpty,
                    "NS150LA retains the previously road-tested control acknowledgement")
+        if !delayedProbe {
+            try main.write(TailingProtocol.control(0x10780, identifier: 42, payload: Data(repeating: 0, count: 89)))
+            let receipt = try TailingProtocol.readControl { try main.readExactly($0, timeout: 2) }
+            try expect(receipt.command == 0x10781 && receipt.identifier == 42 && receipt.payload.isEmpty,
+                       "NWG150 acknowledges instrument logs with the original request identifier")
+        }
 
         let auxiliary = try connect(10921)
         defer { auxiliary.close() }

@@ -36,6 +36,42 @@ final class MultibrandBMSTests: XCTestCase {
         XCTAssertNil(BMSFamily.identify(name:"",services:[],manufacturerID:0x0b65))
         XCTAssertEqual(BMSFamily.identify(name:"ANTnamed",services:["FF00"]),.ant)
     }
+    func testANTChannelLayoutsAndDiscoveryHints() {
+        typealias Channel = BMSFamily.Channel
+        XCTAssertEqual(BMSFamily.ant.channels, [
+            Channel("FFE0", "FFE1", "FFE1"),
+            Channel("FFE2", "FFE3", "FFE3"), Channel("FFE4", "FFE5", "FFE5"),
+            Channel("FFE0", "FFE2", "FFE3"), Channel("FFE0", "FFE3", "FFE2"),
+            Channel("FFE0", "FFE4", "FFE5"), Channel("FFE0", "FFE5", "FFE4")
+        ])
+        for service in ["FFE2", "FFE4"] {
+            XCTAssertNil(BMSFamily.identify(name: "UART", services: [service]))
+            XCTAssertEqual(BMSFamily.identify(name: "ANT-BLE", services: [service]), .ant)
+            XCTAssertFalse(BMSFamily.allCases.filter { $0 != .ant }.flatMap(\.channels)
+                .contains { $0.service == service })
+        }
+        XCTAssertEqual(BMSFamily.jikong.channels, [Channel("FFE0", "FFE1", "FFE1")])
+    }
+
+    func testANTUsesCompleteEndpointsWithinOneService() {
+        typealias Characteristic = (uuid: String, canWrite: Bool, canNotify: Bool)
+        func handles(_ service: String, _ chars: [Characteristic]) -> [[Int]] {
+            BMSFamily.ant.candidateEndpoints(service: service, characteristics: chars, uuid: { $0 })
+                .map { [$0.write, $0.notify] }
+        }
+        for (first, second) in [("FFE2", "FFE3"), ("FFE4", "FFE5")] {
+            XCTAssertEqual(handles(first, [(second, true, true)]), [[0, 0]])
+            XCTAssertTrue(handles(first, [(second, true, false)]).isEmpty)
+            XCTAssertTrue(handles(first, [(second, false, true)]).isEmpty)
+            XCTAssertTrue(handles("180F", [(second, true, true)]).isEmpty)
+            XCTAssertEqual(handles("FFE0", [(second, false, true), (first, true, false)]), [[1, 0]])
+            XCTAssertEqual(handles("FFE0", [(second, true, false), (first, false, true)]), [[0, 1]])
+            let legacy: [Characteristic] = [("FFE1", false, true), ("FFE1", true, false)]
+            XCTAssertEqual(handles("FFE0", legacy + [(first, true, false), (second, false, true)]), [[1, 0], [2, 3]])
+        }
+        XCTAssertTrue(handles("FFE0", [("FFE2", true, false), ("FFE5", false, true)]).isEmpty)
+    }
+
     func testReadWhitelistAndSingleInFlightRequestForEverySupportedFamily() throws {
         for family in BMSFamily.allCases where family.supportsGATT {
             let p=BMSReadOnlyProtocol(family:family)

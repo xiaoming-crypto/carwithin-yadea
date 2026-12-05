@@ -45,7 +45,7 @@ public enum BMSFamily: String, CaseIterable, Codable {
     }
     public var protocolDescription: String {
         switch self {
-        case .ant: "ANT · FFE0/FFE1"
+        case .ant: "ANT · FFE0/FFE1 · FFE2/FFE3 · FFE4/FFE5"
         case .yanyang: "YYBMS B / 旧 A"
         case .jikong: "JK02 24S / 32S、JK04"
         case .lanbao: "FA50 双表"
@@ -58,7 +58,7 @@ public enum BMSFamily: String, CaseIterable, Codable {
     public var supportsGATT: Bool { self != .xiaoha }
     public var supportDescription: String {
         switch self {
-        case .ant: return CWL("只读实时帧；沿用已验证的 ANT 通道。")
+        case .ant: return CWL("依次尝试 ANT 蓝牙通道，收到校验有效的实时帧后显示读数。")
         case .yanyang: return CWL("B 代与旧 A 基础布局；旧 A 的电流方向和 SOC 未确认，隐藏相关值。")
         case .jikong: return CWL("JK02 24S / 32S；JK04 仅单体、总压和均衡，不提供电流或 SOC。")
         case .lanbao: return CWL("FA50 双表及中继信息；没有逐串网格、MOS 或 SOH。匹配码可在本机配置。")
@@ -78,7 +78,14 @@ public enum BMSFamily: String, CaseIterable, Codable {
     }
     public var channels: [Channel] {
         switch self {
-        case .ant, .jikong: return [.init("FFE0", "FFE1", "FFE1")]
+        case .ant:
+            return [
+                .init("FFE0", "FFE1", "FFE1"),
+                .init("FFE2", "FFE3", "FFE3"), .init("FFE4", "FFE5", "FFE5"),
+                .init("FFE0", "FFE2", "FFE3"), .init("FFE0", "FFE3", "FFE2"),
+                .init("FFE0", "FFE4", "FFE5"), .init("FFE0", "FFE5", "FFE4")
+            ]
+        case .jikong: return [.init("FFE0", "FFE1", "FFE1")]
         case .yanyang: return [.init("FFE0", "FFE2", "FFE1"), .init("FFE0", "FFE1", "FFE1"),
             .init("FEE9", "D44BC439-ABFD-45A2-B575-925416129600", "FEE1"),
             .init("FEE9", "8EC90001-F315-4F60-9FB8-838830DAEA50", "8EC90002-F315-4F60-9FB8-838830DAEA50")]
@@ -88,6 +95,28 @@ public enum BMSFamily: String, CaseIterable, Codable {
         case .jbd: return [.init("FF00", "FF02", "FF01"), .init("FFE0", "FFE1", "FFE1")]
         }
     }
+    /// Return indexes into one service's characteristics. Equal UUIDs can still be distinct GATT handles.
+    public func candidateEndpoints<ID: Equatable>(
+        service: ID, characteristics: [(uuid: ID, canWrite: Bool, canNotify: Bool)], uuid: (String) -> ID
+    ) -> [(priority: Int, write: Int, notify: Int)] {
+        var endpoints: [(priority: Int, write: Int, notify: Int)] = []
+        for (priority, channel) in channels.enumerated() where uuid(channel.service) == service {
+            let writers = characteristics.indices.filter {
+                characteristics[$0].canWrite && (channel.write.isEmpty || characteristics[$0].uuid == uuid(channel.write))
+            }
+            let readers = characteristics.indices.filter {
+                characteristics[$0].canNotify && (channel.notify.isEmpty || characteristics[$0].uuid == uuid(channel.notify))
+            }
+            for write in writers {
+                for notify in readers where !endpoints.contains(where: { $0.write == write && $0.notify == notify }) {
+                    endpoints.append((priority, write, notify))
+                    if endpoints.count == 24 { return endpoints }
+                }
+            }
+        }
+        return endpoints
+    }
+
     public static func advertisedSOC(_ name: String) -> Int? {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         guard n.range(of: "^HBB[0-9]+SOC[0-9]{3}$", options: .regularExpression) != nil,
@@ -119,6 +148,24 @@ public enum BMSFamily: String, CaseIterable, Codable {
 }
 
 /// Optional values stay optional until mapped to the existing renderer, which uses availability.
+struct BMSBytes {
+    let b: [UInt8]
+    init(_ b: [UInt8]) { self.b = b }
+    func u8(_ i: Int) -> Int { Int(b[i]) }
+    func le16(_ i: Int) -> Int { u8(i) | u8(i + 1) << 8 }
+    func be16(_ i: Int) -> Int { u8(i) << 8 | u8(i + 1) }
+    func le32(_ i: Int) -> UInt32 { UInt32(le16(i)) | UInt32(le16(i + 2)) << 16 }
+    func be32(_ i: Int) -> UInt32 { UInt32(be16(i)) << 16 | UInt32(be16(i + 2)) }
+    func li16(_ i: Int) -> Int { Int(Int16(bitPattern: UInt16(le16(i)))) }
+    func bi16(_ i: Int) -> Int { Int(Int16(bitPattern: UInt16(be16(i)))) }
+    func li32(_ i: Int) -> Int { Int(Int32(bitPattern: le32(i))) }
+    func bi32(_ i: Int) -> Int { Int(Int32(bitPattern: be32(i))) }
+    func float(_ i: Int) -> Double { Double(Float(bitPattern: le32(i))) }
+    func text(_ i: Int, _ count: Int) -> String {
+        String(bytes: b[i..<min(b.count, i + count)].prefix { $0 != 0 }.filter { (32...126).contains($0) }, encoding: .ascii)?.trimmingCharacters(in: .whitespaces) ?? ""
+    }
+}
+
 struct BMSValues {
     var voltage: Double?
     var current: Double?

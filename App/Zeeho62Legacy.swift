@@ -4,8 +4,85 @@ import Foundation
 import VideoToolbox
 
 // Original CarWithin v1.0.3 6.2-inch stack, isolated from SE+ adaptations.
-// Explicit adapters: IP discovery and AE6 1024×484 media/encoder negotiation.
+// The connection and media negotiation stay in the original 6.2-inch stack.
 enum Zeeho62Legacy {
+    /// Owned by the receiver queue. Every attempt gets a new legacy session and fresh codec state.
+    final class ReconnectingOutput: @unchecked Sendable {
+        private let queue: DispatchQueue
+        private let output = ZeehoOutput()
+        private var run = UUID()
+        private var reconnectSince: TimeInterval?
+        private var retryAttempt = 0
+
+        init(queue: DispatchQueue) { self.queue = queue }
+
+        func setBMSOverlay(_ image: CGImage?, configuration: ANTBMSCardConfiguration) {
+            output.setBMSOverlay(image, configuration: configuration)
+        }
+
+        func append(_ data: Data, codec: VideoCodec, keyframe: Bool) {
+            output.append(data, codec: codec, keyframe: keyframe)
+        }
+
+        func stop() {
+            run = UUID()
+            reconnectSince = nil
+            retryAttempt = 0
+            output.stop()
+        }
+
+        func start(localAddress: String, targetAddress: String, phone: TailingPhoneInfo,
+                   onState: @escaping (String) -> Void, onLog: @escaping (String) -> Void,
+                   requestKeyframe: @escaping () -> Void, onReconnected: @escaping (String) -> Void,
+                   onGiveUp: @escaping () -> Void) {
+            stop()
+            let token = run
+
+            func retry(_ owner: ReconnectingOutput) {
+                let delays: [TimeInterval] = [1.5, 3, 5]
+                let delay = delays[owner.retryAttempt]
+                owner.retryAttempt = min(owner.retryAttempt + 1, delays.count - 1)
+                owner.queue.asyncAfter(deadline: .now() + delay) { [weak owner] in
+                    guard let owner, owner.run == token, let since = owner.reconnectSince else { return }
+                    guard ProcessInfo.processInfo.systemUptime - since < 180 else {
+                        onGiveUp()
+                        return
+                    }
+                    guard let current = ReceiverConfiguration.wifiIPv4Address(),
+                          TailingDiscovery.isOnSameSubnet(localIP: current, peerIP: localAddress) else {
+                        retry(owner)
+                        return
+                    }
+                    connect(owner, current)
+                }
+            }
+
+            func connect(_ owner: ReconnectingOutput, _ address: String) {
+                owner.output.start(localAddress: address, targetAddress: targetAddress, phone: phone,
+                    onState: onState, onLog: onLog, requestKeyframe: requestKeyframe,
+                    onConnectionChanged: { [weak owner] connected in
+                        owner?.queue.async { [weak owner] in
+                            guard let owner, owner.run == token else { return }
+                            if connected {
+                                guard owner.reconnectSince != nil else { return }
+                                owner.reconnectSince = nil
+                                owner.retryAttempt = 0
+                                onLog("极核 6.2 寸已重新握手（本机 Wi-Fi \(address)），等待新画面")
+                                onReconnected(address)
+                            } else {
+                                owner.output.stop()
+                                if owner.reconnectSince == nil { owner.reconnectSince = ProcessInfo.processInfo.systemUptime }
+                                onLog("极核 6.2 寸输出中断，等待重新连接仪表")
+                                retry(owner)
+                            }
+                        }
+                    })
+            }
+
+            connect(self, localAddress)
+        }
+    }
+
     // BEGIN ORIGINAL62 output
     /// Runs codecs and UDP writes off the CarPlay receive queue.
     final class ZeehoOutput {
@@ -27,9 +104,10 @@ enum Zeeho62Legacy {
         deinit { stop() }
 
         func start(localAddress: String, targetAddress: String, phone: TailingPhoneInfo, onState: @escaping (String) -> Void,
-                   onLog: @escaping (String) -> Void, requestKeyframe: @escaping () -> Void) {
+                   onLog: @escaping (String) -> Void, requestKeyframe: @escaping () -> Void,
+                   onConnectionChanged: @escaping (Bool) -> Void) {
             stop()
-            let next = Session(queue: queue, localAddress: localAddress, targetAddress: targetAddress, phone: phone, onState: onState, onLog: onLog, requestKeyframe: requestKeyframe)
+            let next = Session(queue: queue, localAddress: localAddress, targetAddress: targetAddress, phone: phone, onState: onState, onLog: onLog, requestKeyframe: requestKeyframe, onConnectionChanged: onConnectionChanged)
             session = next
             queue.sync { next.setBMSOverlay(bmsImage, configuration: bmsConfiguration) }
             next.start()
@@ -52,6 +130,7 @@ enum Zeeho62Legacy {
             let onState: (String) -> Void
             let onLog: (String) -> Void
             let requestKeyframe: () -> Void
+            let onConnectionChanged: (Bool) -> Void
             private let lock = NSLock()
             private var cancelled = false
             private var acceptingFrames = true
@@ -67,15 +146,12 @@ enum Zeeho62Legacy {
             private var parameters = VideoParameterSets(codec: .h264)
             private var waitingForIDR = true
             private var latest: CVPixelBuffer?
-            private var bmsOverlay: CIImage?
-            private var bmsConfiguration = ANTBMSCardConfiguration()
+            private let canvas = InstrumentVideoCanvas()
 
             func setBMSOverlay(_ image: CGImage?, configuration: ANTBMSCardConfiguration) {
-                bmsOverlay = image.map { CIImage(cgImage: $0) }
-                bmsConfiguration = configuration
+                canvas.setBMSOverlay(image, configuration: configuration)
             }
 
-            private lazy var compositor = CIContext(options: [.useSoftwareRenderer: true, .cacheIntermediates: false])
             private var fresh = false
             private let origin = ProcessInfo.processInfo.systemUptime
             private var lastFrame = -Double.infinity
@@ -88,13 +164,14 @@ enum Zeeho62Legacy {
             private var status = ""
 
             init(queue: DispatchQueue, localAddress: String, targetAddress: String, phone: TailingPhoneInfo, onState: @escaping (String) -> Void, onLog: @escaping (String) -> Void,
-                 requestKeyframe: @escaping () -> Void) {
+                 requestKeyframe: @escaping () -> Void, onConnectionChanged: @escaping (Bool) -> Void) {
                 self.queue = queue
                 self.connection = TailingConnection(localIP: localAddress, targetIP: targetAddress,
                     profile: .zeeho62, phone: phone, log: onLog)
                 self.onState = onState
                 self.onLog = onLog
                 self.requestKeyframe = requestKeyframe
+                self.onConnectionChanged = onConnectionChanged
             }
 
             func start() {
@@ -103,41 +180,46 @@ enum Zeeho62Legacy {
                     do {
                         try connection.start()
                         guard active else { return }
+                        onConnectionChanged(true)
                         report("仪表已连接，等待 CarPlay 画面…")
                         var first = true
                         var nextFrame = ProcessInfo.processInfo.systemUptime
                         while active {
-                            try connection.checkHealth()
-                            let ready = queue.sync { latest != nil }
-                            if !ready { Thread.sleep(forTimeInterval: 0.05); continue }
-                            let remaining = nextFrame - ProcessInfo.processInfo.systemUptime
-                            if remaining > 0 { Thread.sleep(forTimeInterval: min(remaining, 0.04)); continue }
-                            try connection.waitForH264Request()
-                            nextFrame = ProcessInfo.processInfo.systemUptime + 1.0 / Double(ZeehoOutput.fps)
-                            guard active else { break }
-                            let result = queue.sync { () -> H264EncodedFrame? in
-                                guard active, let image = latest else { return nil }
-                                return encode(image, at: ProcessInfo.processInfo.systemUptime, forceKeyframe: first)
-                            }
-                            guard let result else {
-                                // Preserve the pending pull request until an encodable frame is available.
-                                var recovered: H264EncodedFrame?
-                                for _ in 0..<20 where active && recovered == nil {
-                                    Thread.sleep(forTimeInterval: 0.05)
-                                    recovered = queue.sync {
-                                        guard let image = latest else { return nil }
-                                        return encode(image, at: ProcessInfo.processInfo.systemUptime, forceKeyframe: true)
-                                    }
+                            var shouldStop = false
+                            try autoreleasepool {
+                                try connection.checkHealth()
+                                let ready = queue.sync { latest != nil }
+                                if !ready { Thread.sleep(forTimeInterval: 0.05); return }
+                                let remaining = nextFrame - ProcessInfo.processInfo.systemUptime
+                                if remaining > 0 { Thread.sleep(forTimeInterval: min(remaining, 0.04)); return }
+                                try connection.waitForH264Request()
+                                nextFrame = ProcessInfo.processInfo.systemUptime + 1.0 / Double(ZeehoOutput.fps)
+                                guard active else { shouldStop = true; return }
+                                let result = queue.sync { () -> H264EncodedFrame? in
+                                    guard active, let image = latest else { return nil }
+                                    return encode(image, at: ProcessInfo.processInfo.systemUptime, forceKeyframe: first)
                                 }
-                                guard let recovered else { throw TailingError.timeout("等待 H.264 编码画面") }
-                                try connection.sendH264(recovered.data)
+                                guard let result else {
+                                    // Preserve the pending pull request until an encodable frame is available.
+                                    var recovered: H264EncodedFrame?
+                                    for _ in 0..<20 where active && recovered == nil {
+                                        Thread.sleep(forTimeInterval: 0.05)
+                                        recovered = queue.sync {
+                                            guard let image = latest else { return nil }
+                                            return encode(image, at: ProcessInfo.processInfo.systemUptime, forceKeyframe: true)
+                                        }
+                                    }
+                                    guard let recovered else { throw TailingError.timeout("等待 H.264 编码画面") }
+                                    try connection.sendH264(recovered.data)
+                                    first = false
+                                    report("正在投屏 · \(connection.outputDimensions.width)×\(connection.outputDimensions.height) · H.264")
+                                    return
+                                }
+                                try connection.sendH264(result.data)
                                 first = false
                                 report("正在投屏 · \(connection.outputDimensions.width)×\(connection.outputDimensions.height) · H.264")
-                                continue
                             }
-                            try connection.sendH264(result.data)
-                            first = false
-                            report("正在投屏 · \(connection.outputDimensions.width)×\(connection.outputDimensions.height) · H.264")
+                            if shouldStop { break }
                         }
                     } catch {
                         if active {
@@ -146,7 +228,10 @@ enum Zeeho62Legacy {
                         }
                     }
                     connection.close()
-                    queue.async { [self] in close() }
+                    queue.async { [self] in
+                        close()
+                        if active { onConnectionChanged(false) }
+                    }
                 }
             }
 
@@ -177,6 +262,7 @@ enum Zeeho62Legacy {
             }
 
             private func decode(_ data: Data, keyframe: Bool) {
+                autoreleasepool {
                 do {
                     var picture: [Data] = []
                     for unit in try AnnexB.units(in: data) {
@@ -220,9 +306,11 @@ enum Zeeho62Legacy {
                     logCodecFailure("解码", error)
                     requestKeyframe()
                 }
+                }
             }
 
             private func encode(_ image: CVPixelBuffer, at now: Double, forceKeyframe: Bool) -> H264EncodedFrame? {
+                autoreleasepool {
                 do {
                     if encoder == nil {
                         guard now - lastCodecFailure >= 0.5 else { return nil }
@@ -254,26 +342,12 @@ enum Zeeho62Legacy {
                     logCodecFailure("编码", error)
                     return nil
                 }
+                }
             }
 
             private func fittedImage(_ image: CVPixelBuffer) throws -> CVPixelBuffer {
                 let width = connection.outputDimensions.width, height = connection.outputDimensions.height
-                if bmsOverlay == nil, CVPixelBufferGetWidth(image) == width, CVPixelBufferGetHeight(image) == height { return image }
-                var buffer: CVPixelBuffer?
-                let status = CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA,
-                                                 [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer)
-                guard status == kCVReturnSuccess, let buffer else { throw ConfigurationError("无法分配极核缩放画面（\(status)）") }
-                let source = CIImage(cvPixelBuffer: image)
-                let scale = min(CGFloat(width) / source.extent.width, CGFloat(height) / source.extent.height)
-                let scaled = source.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-                let positioned = scaled.transformed(by: CGAffineTransform(
-                    translationX: (CGFloat(width) - scaled.extent.width) / 2,
-                    y: (CGFloat(height) - scaled.extent.height) / 2))
-                let bounds = CGRect(x: 0, y: 0, width: width, height: height)
-                compositor.render(BMSVideoCompositor.composite(bmsOverlay, configuration: bmsConfiguration,
-                              over: positioned.composited(over: CIImage(color: .black)).cropped(to: bounds), in: bounds),
-                                  to: buffer, bounds: bounds, colorSpace: CGColorSpaceCreateDeviceRGB())
-                return buffer
+                return try canvas.fittedImage(image, width: width, height: height)
             }
 
             private func logCodecFailure(_ stage: String, _ error: Error) {
@@ -306,6 +380,7 @@ enum Zeeho62Legacy {
                 encoder?.invalidate()
                 encoder = nil
                 latest = nil
+                canvas.reset()
             }
         }
     }

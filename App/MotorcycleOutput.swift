@@ -20,16 +20,18 @@ final class MotorcycleOutput {
                yadeaQualityPreset: YadeaQualityPreset = .balanced,
                yadeaAutoReconnect: Bool = true,
                onYadeaReconnected: ((String) -> Void)? = nil,
+               koveContext: (() -> Kove450RRRecovery.Availability)? = nil,
+               kovePolicy: Kove450RRRecovery.Policy = .init(),
                onState: @escaping (String) -> Void, onLog: @escaping (String) -> Void,
                requestKeyframe: @escaping () -> Void) {
-        stop()
+        stop(koveReason: "source/output replaced")
         let next = Session(queue: queue, localAddress: localAddress, targetAddress: targetAddress,
                            device: device, profile: profile, eryaVideoPort: eryaVideoPort, eryaControlPort: eryaControlPort,
                            yadeaScale: yadeaScale, yadeaVertical: yadeaVertical,
                            yadeaFPSPreset: yadeaFPSPreset, yadeaQualityPreset: yadeaQualityPreset,
                            yadeaAutoReconnect: yadeaAutoReconnect,
                            onYadeaReconnected: onYadeaReconnected,
-                           onState: onState, onLog: onLog, requestKeyframe: requestKeyframe)
+                           koveContext: koveContext, kovePolicy: kovePolicy, onState: onState, onLog: onLog, requestKeyframe: requestKeyframe)
         session = next
         next.start()
     }
@@ -39,10 +41,10 @@ final class MotorcycleOutput {
         session?.append(data, keyframe: keyframe)
     }
 
-    func stop() {
+    func stop(koveReason: String = "receiver stopped") {
         guard let previous = session else { return }
         session = nil
-        previous.cancel()
+        previous.cancel(koveReason: koveReason)
         queue.async { previous.close() }
     }
 
@@ -65,7 +67,11 @@ final class MotorcycleOutput {
         private var encodeWidth: Int
         private var encodeHeight: Int
         private let erya: EryaConnection?
-        private let kove450RR: Kove450RRConnection?
+        private let kove450RR: Kove450RRRecovery?
+        // Captured at admission. A queued picture from an earlier instrument pair cannot cross the handshake.
+        private var instrumentEpoch: UInt64 = 0
+        // Protected by lock. While non-nil, input contributes at most one SPS/PPS pair and never queues a picture.
+        private var pausedParameters: VideoParameterSets?
         private let eryaVideoPort: UInt16
         private let eryaControlPort: UInt16
         private let yunmo: YunmoConnection?
@@ -103,12 +109,14 @@ final class MotorcycleOutput {
              yadeaFPSPreset: YadeaFPSPreset, yadeaQualityPreset: YadeaQualityPreset,
              yadeaAutoReconnect: Bool,
              onYadeaReconnected: ((String) -> Void)?,
-             onState: @escaping (String) -> Void, onLog: @escaping (String) -> Void,
+             koveContext: (() -> Kove450RRRecovery.Availability)?, kovePolicy: Kove450RRRecovery.Policy, onState: @escaping (String) -> Void, onLog: @escaping (String) -> Void,
              requestKeyframe: @escaping () -> Void) {
             self.queue = queue
             self.eryaVideoPort = eryaVideoPort; self.eryaControlPort = eryaControlPort
             self.erya = profile.transport == .erya ? EryaConnection(ityH264: profile == .kove650, log: onLog) : nil
-            self.kove450RR = profile.transport == .kove450RRH264 ? Kove450RRConnection(log: onLog) : nil
+            self.kove450RR = profile.transport == .kove450RRH264 ? Kove450RRRecovery(local: localAddress,
+                target: targetAddress, videoPort: eryaVideoPort, controlPort: eryaControlPort,
+                policy: kovePolicy, context: koveContext, log: onLog) : nil
             self.profile = profile
             self.encodeWidth = profile.width
             self.encodeHeight = profile.height
@@ -138,7 +146,7 @@ final class MotorcycleOutput {
                 do {
                     let size: (Int, Int)
                     if let erya { size = try erya.start(local: localAddress, target: targetAddress, videoPort: eryaVideoPort, controlPort: eryaControlPort) }
-                    else if let kove450RR { size = try kove450RR.start(local: localAddress, target: targetAddress, videoPort: eryaVideoPort, controlPort: eryaControlPort) }
+                    else if let kove450RR { size = try kove450RR.start() }
                     else if let shouqu { size = try shouqu.start() }
                     else if let yunmo { size = try yunmo.start(local: localAddress, target: targetAddress) }
                     else if let thinker, let device { size = try thinker.start(local: localAddress, target: targetAddress, device: device) }
@@ -151,10 +159,13 @@ final class MotorcycleOutput {
                     var first = true
                     var nextFrame = ProcessInfo.processInfo.systemUptime
                     while active {
-                        try erya?.checkHealth(); try kove450RR?.checkHealth(); try yunmo?.checkHealth(); try thinker?.checkHealth(); try shouqu?.checkHealth()
+                        try erya?.checkHealth(); try yunmo?.checkHealth(); try thinker?.checkHealth(); try shouqu?.checkHealth()
+                        try kove450RR?.checkHealth(suspendInput: { setKoveInputPaused(true) },
+                            resumeInput: { setKoveInputPaused(false) }, requestKeyframe: requestKeyframe,
+                            state: { report($0) })
                         let ready = queue.sync { latest != nil }
                         if !ready {
-                            if kove450RR != nil { report(CWL("仪表已连接，等待有效 CarPlay 关键帧…")) }
+                            if let kove450RR, !kove450RR.waitingForRecoveryPicture { report(CWL("仪表已连接，等待有效 CarPlay 关键帧…")) }
                             Thread.sleep(forTimeInterval: 0.05); continue
                         }
                         let remaining = nextFrame - ProcessInfo.processInfo.systemUptime
@@ -184,10 +195,13 @@ final class MotorcycleOutput {
                         let result = queue.sync { () -> H264EncodedFrame? in
                             guard active, let image = latest else { return nil }
                             if kove450RR != nil { revision = lock.withLock { pictureRevision } }
-                            return autoreleasepool { encode(image, at: ProcessInfo.processInfo.systemUptime, forceKeyframe: first) }
+                            return autoreleasepool {
+                                encode(image, at: ProcessInfo.processInfo.systemUptime, forceKeyframe: first || kove450RR?.needsOpeningPicture == true)
+                            }
                         }
                         guard let result else {
-                            if kove450RR != nil {
+                            if let kove450RR {
+                                if kove450RR.waitingForRecoveryPicture { continue }
                                 let hasPicture = queue.sync { latest != nil }
                                 report(hasPicture ? CWL("仪表已连接，等待编码器输出…") : CWL("仪表已连接，等待有效 CarPlay 关键帧…"))
                                 continue
@@ -225,7 +239,8 @@ final class MotorcycleOutput {
                 } catch {
                     if active {
                         onLog("\(profile.title)输出失败：\(error.localizedDescription)")
-                        report("\(profile.title)连接失败：\(error.localizedDescription)")
+                        if error is Kove450RRRecovery.Exhausted { report(error.localizedDescription) }
+                        else { report("\(profile.title)连接失败：\(error.localizedDescription)") }
                     }
                 }
                 erya?.close(); kove450RR?.close(); yunmo?.close(); thinker?.close(); shouqu?.close()
@@ -235,25 +250,48 @@ final class MotorcycleOutput {
 
         private var active: Bool { lock.withLock { !cancelled } }
 
-        func cancel() {
+        func cancel(koveReason: String) {
             let yadea = lock.withLock { () -> YadeaConnection? in
                 cancelled = true
                 let current = activeYadea
                 activeYadea = nil
                 return current
             }
-            erya?.close(); kove450RR?.close(); yunmo?.close(); thinker?.close(); shouqu?.close()
+            erya?.close(); kove450RR?.close(reason: koveReason); yunmo?.close(); thinker?.close(); shouqu?.close()
             yadea?.close(sendStop: true)
         }
 
+        private func setKoveInputPaused(_ paused: Bool) {
+            queue.sync {
+                lock.withLock {
+                    if let pausedParameters { parameters = pausedParameters }
+                    pausedParameters = paused ? parameters : nil
+                    instrumentEpoch &+= 1
+                    skipping = false
+                }
+                decoder?.invalidate(); decoder = nil
+                encoder?.invalidate(); encoder = nil
+                waitingForIDR = true
+                discardKovePicture()
+                // Keep only the active source's SPS/PPS. A forceKeyFrame reply can be an IDR
+                // without another configuration record. During backoff only sets are consumed.
+            }
+        }
+
         func rejectKoveCodec() {
-            guard kove450RR != nil, lock.withLock({
-                guard !cancelled, acceptingFrames, !rejectedSourceCodec else { return false }
+            guard kove450RR != nil else { return }
+            let epoch: UInt64? = lock.withLock {
+                guard !cancelled, acceptingFrames, !rejectedSourceCodec else { return nil }
                 rejectedSourceCodec = true
-                return true
-            }) else { return }
+                if pausedParameters != nil {
+                    pausedParameters = VideoParameterSets(codec: .h264)
+                    return nil
+                }
+                return instrumentEpoch
+            }
+            guard let epoch else { return }
             queue.async { [self] in
-                guard active else { return }
+                guard lock.withLock({ !cancelled && epoch == instrumentEpoch }) else { return }
                 decoder?.invalidate(); decoder = nil
                 parameters = VideoParameterSets(codec: .h264); waitingForIDR = true
                 discardKovePicture()
@@ -537,25 +575,45 @@ final class MotorcycleOutput {
         }
 
         func append(_ data: Data, keyframe: Bool) {
-            let (accepted, needsKeyframe) = lock.withLock {
-                guard !cancelled, acceptingFrames else { return (false, false) }
+            let (accepted, paused, needsKeyframe, epoch) = lock.withLock {
+                guard !cancelled, acceptingFrames else { return (false, false, false, instrumentEpoch) }
+                if pausedParameters != nil {
+                    rejectedSourceCodec = false
+                    return (false, true, false, instrumentEpoch)
+                }
                 if queued >= 6 {
                     let request = !skipping
                     skipping = true
-                    return (false, request)
+                    return (false, false, request, instrumentEpoch)
                 }
-                guard !skipping || keyframe else { return (false, false) }
+                guard !skipping || keyframe else { return (false, false, false, instrumentEpoch) }
                 skipping = false
                 rejectedSourceCodec = false
                 queued += 1
-                return (true, false)
+                return (true, false, false, instrumentEpoch)
+            }
+            if paused {
+                // A configuration record can arrive only once before the requested source IDR.
+                // Inspect it on the serial input thread without retaining compressed pictures for later.
+                guard data.count <= 8 * 1024 * 1024, let units = try? AnnexB.units(in: data) else { return }
+                lock.withLock {
+                    guard !cancelled, epoch == instrumentEpoch else { return }
+                    for unit in units where VideoCodec.h264.parameterSet(unit) != nil {
+                        guard unit.count <= Int(UInt16.max) else {
+                            pausedParameters = VideoParameterSets(codec: .h264)
+                            return
+                        }
+                        pausedParameters?.absorb(unit)
+                    }
+                }
+                return
             }
             if needsKeyframe {
                 // Once a reference picture is dropped, the old image is no longer
                 // a valid substitute for the incoming sequence. The queue is bounded.
                 if kove450RR != nil {
                     queue.async { [self] in
-                        guard active else { return }
+                        guard lock.withLock({ !cancelled && epoch == instrumentEpoch }) else { return }
                         waitingForIDR = true; discardKovePicture()
                     }
                 }
@@ -564,7 +622,7 @@ final class MotorcycleOutput {
             guard accepted else { return }
             queue.async { [self] in
                 defer { lock.withLock { queued -= 1 } }
-                guard lock.withLock({ !cancelled && acceptingFrames }) else { return }
+                guard lock.withLock({ !cancelled && acceptingFrames && epoch == instrumentEpoch }) else { return }
                 autoreleasepool { decode(data, keyframe: keyframe) }
             }
         }

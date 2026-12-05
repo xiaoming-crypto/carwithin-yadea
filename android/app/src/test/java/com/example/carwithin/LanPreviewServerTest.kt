@@ -8,6 +8,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LanPreviewServerTest {
+    @Test fun browserBatteryOverlayUsesTheSessionAndViewerSize() {
+        val address = InetAddress.getByName("127.0.0.1") as Inet4Address
+        val image = byteArrayOf(1, 2, 3)
+        LanPreviewServer(address, { null }, { _, _, _ -> }, { _, _, _ -> }, port = 0,
+            batteryOverlay = { w, h -> if (w == 800 && h == 480) image else null }).use { server ->
+            val root = URL(server.url)
+            val route = Regex("""<base href="([^"]+)">""").find(root.readText())!!.groupValues[1]
+            val base = URL(root, route)
+            assertEquals(404, request(URL(root, "battery?800,480"), "GET"))
+            assertEquals(204, request(URL(base, "battery?640,480"), "GET"))
+            assertArrayEquals(image, URL(base, "battery?800,480").readBytes())
+        }
+    }
+
     @Test fun onlySessionUrlAcceptsControlAndViewportReports() {
         val address = InetAddress.getByName("127.0.0.1") as Inet4Address
         val events = java.util.concurrent.ConcurrentLinkedQueue<String>()

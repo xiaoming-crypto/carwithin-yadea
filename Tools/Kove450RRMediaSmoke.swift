@@ -2,11 +2,13 @@ import Foundation
 import CoreImage
 import VideoToolbox
 
-enum PxcConnection { enum Variant { case standard, ns150la, ns125la, ns150gx25, yilianTravel, qj600RS } }
+enum PxcConnection { enum Variant { case standard, ns150la, ns125la, ns150gx25, yilianTravel, qj600RS, ufr150vvl } }
 struct CfmotoProfile {
     let width: Int; let height: Int; let fps: Int; let bitrate: Int; let label: String
     var discoversEasyConn = false
     var pxcVariant: PxcConnection.Variant = .standard
+    var acknowledgesInstrumentLog = false
+    var requiresFreshVideoAfterCodecFailure = false
     var packageOverride: String? = nil
 }
 struct ConfigurationError: Error { let message: String; init(_ message: String) { self.message = message } }
@@ -15,7 +17,7 @@ final class ThinkerRideBLE {
     func stop() {}
 }
 
-private struct Observation {
+struct Observation {
     let time: UInt32
     let phase: Int
     let inset: Int
@@ -24,7 +26,7 @@ private struct Observation {
 
 /// Independent receiver: collect every NAL with the same timestamp into one AU
 /// (including multi-slice pictures), then decode that AU exactly once.
-private final class VideoPeer {
+final class VideoPeer {
     let observations = Box<[Observation]>([])
     let failure = Box<Error?>(nil)
     let done = DispatchSemaphore(value: 0)
@@ -46,27 +48,31 @@ private final class VideoPeer {
                 let header: Data
                 do { header = try vp.readExactly(12, timeout: 6) }
                 catch TailingError.closed where stopping.get() { try finishAU(); return }
-                let length = Int(header.uint32LE(8))
-                try expect(header.prefix(3) == Data([0xaa,0xbb,0xcc]) && header[4..<8].allSatisfy { $0 == 0 }
-                           && length <= EryaProtocol.maximumPayload, "wire envelope")
-                let body = try vp.readExactly(length)
-                if header[3] == 6 {
-                    try expect(body == Data([0x80,2,0x60,1]), "periodic dimensions")
-                    continue
-                }
-                try expect(header[3] == 0 && body.count > 8 && body[4..<8] == Data([0,0,0,1]), "H.264 envelope")
-                let parsed = try AnnexB.units(in: Data(body.dropFirst(4)))
-                try expect(parsed.count == 1, "one NAL per packet")
-                let time = body.uint32LE(0)
-                if let previous = stamp, previous != time {
-                    try expect(time &- previous < 10_000, "forward millisecond time")
-                    try finishAU()
-                }
-                stamp = time
-                units.append(parsed[0])
+                try consume(header) { try vp.readExactly($0) }
             }
         } catch { failure.set(error) }
     }
+    func consume(_ header: Data, read: (Int) throws -> Data) throws {
+        let length = Int(header.uint32LE(8))
+        try expect(header.prefix(3) == Data([0xaa,0xbb,0xcc]) && header[4..<8].allSatisfy { $0 == 0 }
+                   && length <= EryaProtocol.maximumPayload, "wire envelope")
+        let body = try read(length)
+        if header[3] == 6 {
+            try expect(body == Data([0x80,2,0x60,1]), "periodic dimensions")
+            return
+        }
+        try expect(header[3] == 0 && body.count > 8 && body[4..<8] == Data([0,0,0,1]), "H.264 envelope")
+        let parsed = try AnnexB.units(in: Data(body.dropFirst(4)))
+        try expect(parsed.count == 1, "one NAL per packet")
+        let time = body.uint32LE(0)
+        if let previous = stamp, previous != time {
+            try expect(time &- previous < 10_000, "forward millisecond time")
+            try finishAU()
+        }
+        stamp = time
+        units.append(parsed[0])
+    }
+
     private func finishAU() throws {
         guard let stamp, !units.isEmpty else { return }
         defer { units.removeAll(keepingCapacity: true) }
@@ -132,7 +138,11 @@ private final class VideoPeer {
 @main struct Kove450RRMediaSmoke {
     static func main() {
         DispatchQueue.global().async {
-            do { try run(); exit(0) }
+            do {
+                if !CommandLine.arguments.contains("--recovery-only") { try run() }
+                try Kove450RRRecoverySmoke.run()
+                exit(0)
+            }
             catch { FileHandle.standardError.write(Data("FAIL media: \(error)\n".utf8)); exit(1) }
         }
         dispatchMain()

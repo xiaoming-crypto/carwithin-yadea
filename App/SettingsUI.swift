@@ -291,7 +291,9 @@ final class SettingsPageController: UITableViewController {
             guard let detail = row.subtitle ?? row.detail,
                   let cell = tableView.cellForRow(at: indexPath),
                   var content = cell.contentConfiguration as? UIListContentConfiguration else { continue }
-            content.secondaryText = detail()
+            let updated = detail()
+            guard content.secondaryText != updated else { continue }
+            content.secondaryText = updated
             cell.contentConfiguration = content
         }
     }
