@@ -109,6 +109,19 @@ final class BackgroundKeepAlive {
                                         options: session.categoryOptions.union(.mixWithOthers))
             }
             try session.setActive(true)
+            return activateAndPlaySilentAudio(session: session, reason: reason)
+        } catch {
+            if let fallback = playWithExclusiveFallbackIfNeeded(reason: reason) {
+                return fallback
+            }
+            let nsError = error as NSError
+            if reason == nil { onLog?(CWL("后台保持开启失败：{1}（code={2}）", [String(describing: error.localizedDescription), String(nsError.code)])) }
+            return false
+        }
+    }
+
+    private func activateAndPlaySilentAudio(session: AVAudioSession, reason: String?) -> Bool {
+        do {
             let player = try player ?? AVAudioPlayer(data: Self.silentWAV)
             player.numberOfLoops = -1
             player.volume = 0
@@ -122,7 +135,34 @@ final class BackgroundKeepAlive {
             }
             return true
         } catch {
-            if reason == nil { onLog?(CWL("后台保持开启失败：{1}", [String(describing: error.localizedDescription)])) }
+            if reason == nil {
+                let nsError = error as NSError
+                onLog?(CWL("后台保持开启失败：{1}（code={2}）", [String(describing: error.localizedDescription), String(nsError.code)]))
+            }
+            return false
+        }
+    }
+
+    private func playWithExclusiveFallbackIfNeeded(reason: String?) -> Bool? {
+        let session = AVAudioSession.sharedInstance()
+        guard session.category == .playback, session.categoryOptions.contains(.mixWithOthers) else {
+            return nil
+        }
+        do {
+            try session.setCategory(.playback, mode: .default, options: [])
+            try session.setActive(true)
+            let ok = activateAndPlaySilentAudio(session: session, reason: reason)
+            try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            if ok, reason == nil {
+                onLog?(CWL("后台保持已通过兼容模式激活音频会话"))
+            }
+            return ok
+        } catch {
+            try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            let nsError = error as NSError
+            if reason == nil {
+                onLog?(CWL("后台保持开启失败：{1}（code={2}）", [String(describing: error.localizedDescription), String(nsError.code)]))
+            }
             return false
         }
     }

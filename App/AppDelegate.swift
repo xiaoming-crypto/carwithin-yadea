@@ -13,8 +13,8 @@ struct OpenCarWithinIntent: AppIntent {
     }
 }
 
-@available(iOS 16.0, *)
-struct StartCarWithinProjectionIntent: AppIntent {
+@available(iOS 17.0, *)
+struct StartCarWithinProjectionIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "启动 CarWithin 投屏"
     static let openAppWhenRun = false
 
@@ -85,7 +85,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         if UIApplication.shared.applicationState != .active {
             for step in 0..<50 {
                 if !controller.isProjectionRunningOrWaiting { break }
-                if step % 3 == 0 {
+                if step > 0 && step % 5 == 0 {
                     controller.retryBackgroundKeepAliveIfNeeded()
                 }
                 if controller.isBackgroundProjectionEstablished { break }

@@ -314,29 +314,29 @@ enum YadeaQualityPreset: String, CaseIterable {
     /// 单帧期望 JPEG 上限，越小分片越少、仪表丢包率越低。
     var targetBytes: Int {
         switch self {
-        case .smooth: return 42_000
-        case .balanced: return 65_000
-        case .clear: return 100_000
-        case .high: return 160_000
+        case .smooth: return 34_000
+        case .balanced: return 48_000
+        case .clear: return 80_000
+        case .high: return 130_000
         }
     }
 
     /// 每连续发送多少个 UDP 分片插入一次微间隔（微秒），避免洪泛打满仪表接收缓冲。
     var pacingBatch: Int {
         switch self {
-        case .smooth: return 3
-        case .balanced: return 4
+        case .smooth: return 2
+        case .balanced: return 3
         case .clear: return 4
-        case .high: return 5
+        case .high: return 4
         }
     }
 
     var pacingDelayMicros: UInt32 {
         switch self {
-        case .smooth: return 600
-        case .balanced: return 500
-        case .clear: return 400
-        case .high: return 300
+        case .smooth: return 700
+        case .balanced: return 600
+        case .clear: return 450
+        case .high: return 350
         }
     }
 

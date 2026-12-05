@@ -19,6 +19,7 @@ final class MotorcycleOutput {
                yadeaFPSPreset: YadeaFPSPreset = .auto,
                yadeaQualityPreset: YadeaQualityPreset = .balanced,
                yadeaAutoReconnect: Bool = true,
+               onYadeaReconnected: ((String) -> Void)? = nil,
                onState: @escaping (String) -> Void, onLog: @escaping (String) -> Void,
                requestKeyframe: @escaping () -> Void) {
         stop()
@@ -27,6 +28,7 @@ final class MotorcycleOutput {
                            yadeaScale: yadeaScale, yadeaVertical: yadeaVertical,
                            yadeaFPSPreset: yadeaFPSPreset, yadeaQualityPreset: yadeaQualityPreset,
                            yadeaAutoReconnect: yadeaAutoReconnect,
+                           onYadeaReconnected: onYadeaReconnected,
                            onState: onState, onLog: onLog, requestKeyframe: requestKeyframe)
         session = next
         next.start()
@@ -75,6 +77,7 @@ final class MotorcycleOutput {
         private let yadeaFPSPreset: YadeaFPSPreset
         private let yadeaQualityPreset: YadeaQualityPreset
         private let yadeaAutoReconnect: Bool
+        private let onYadeaReconnected: ((String) -> Void)?
         private let localAddress: String
         private let targetAddress: String
         private let device: UUID?
@@ -99,6 +102,7 @@ final class MotorcycleOutput {
              yadeaScale: Double, yadeaVertical: Double,
              yadeaFPSPreset: YadeaFPSPreset, yadeaQualityPreset: YadeaQualityPreset,
              yadeaAutoReconnect: Bool,
+             onYadeaReconnected: ((String) -> Void)?,
              onState: @escaping (String) -> Void, onLog: @escaping (String) -> Void,
              requestKeyframe: @escaping () -> Void) {
             self.queue = queue
@@ -113,6 +117,7 @@ final class MotorcycleOutput {
             self.yadeaFPSPreset = yadeaFPSPreset
             self.yadeaQualityPreset = yadeaQualityPreset
             self.yadeaAutoReconnect = yadeaAutoReconnect
+            self.onYadeaReconnected = onYadeaReconnected
             self.localAddress = localAddress; self.targetAddress = targetAddress; self.device = device
             self.yunmo = profile.transport == .yunmo ? YunmoConnection(kove625X: profile == .kove625X, log: onLog) : nil
             self.thinker = profile.transport == .thinkerRide ? ThinkerRideConnection(profile: profile, log: onLog) : nil
@@ -313,8 +318,10 @@ final class MotorcycleOutput {
                         onLog("雅迪：第 \(reconnectAttempt) 次自动重连成功（\(effectiveLocal.isEmpty ? "本机" : effectiveLocal) → \(effectiveTarget)）")
                         reconnectAttempt = 0
                         requestKeyframe()
+                        onYadeaReconnected?(effectiveLocal)
                     } else if returnedFromStandby {
                         requestKeyframe()
+                        onYadeaReconnected?(effectiveLocal)
                     }
                     report("仪表已连接，等待 CarPlay 画面…")
 
@@ -336,9 +343,11 @@ final class MotorcycleOutput {
                         }
                         let dynamicFPS: Int
                         if congestionLevel >= 3 {
-                            dynamicFPS = min(effectiveFPS, 5)
+                            dynamicFPS = min(effectiveFPS, 4)
                         } else if congestionLevel == 2 {
-                            dynamicFPS = min(effectiveFPS, 7)
+                            dynamicFPS = min(effectiveFPS, 6)
+                        } else if congestionLevel == 1 {
+                            dynamicFPS = min(effectiveFPS, 8)
                         } else {
                             dynamicFPS = effectiveFPS
                         }
@@ -402,7 +411,7 @@ final class MotorcycleOutput {
                                 nextFrame = done + dynamicInterval
                                 consecutiveDrops = 0
                                 cleanFrames += 1
-                                if congestionLevel > 0, cleanFrames >= 80 {
+                                if congestionLevel > 0, cleanFrames >= 180 {
                                     congestionLevel -= 1
                                     cleanFrames = 0
                                     onLog("雅迪：链路恢复平稳，回升压图档位（\(congestionLevel)）")

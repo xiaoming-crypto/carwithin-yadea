@@ -589,6 +589,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         if command == "stop" {
             allowBackgroundNetworkStartup = false
             pendingRestartReason = nil
+            guard running || waitingForNetwork else { return }
+            log(CWL("收到快捷指令：停止 CarWithin 投屏"))
             stop()
             return
         }
@@ -602,6 +604,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 log(CWL("锁屏后台启动失败：无法读取 MFi 身份。请先解锁手机打开一次 CarWithin 完成钥匙串权限迁移，或检查身份导入。"))
                 return
             }
+        }
+        if keepAliveSwitch.isOn, !keepAlive.isRunning {
+            _ = keepAlive.start()
         }
         if (passwordField.text ?? "").isEmpty {
             passwordLoadedForSSID = nil
@@ -1012,6 +1017,15 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             if UIApplication.shared.applicationState == .active || self.keepAlive.isRunning {
                 self.ninebotSourceRecoveryPending = true
                 self.restartCarPlay(reason: reason, preservingBackgroundAudio: self.keepAlive.isRunning, recoveringNinebot: true)
+            } else {
+                self.requestRestart(reason: reason)
+            }
+        }
+        receiver.onStaleYadeaSource = { [weak self] in
+            guard let self, self.running, self.outputMode == .yadea5 else { return }
+            let reason = CWL("雅迪 Wi-Fi 回连后恢复 CarPlay 视频源")
+            if UIApplication.shared.applicationState == .active || self.keepAlive.isRunning {
+                self.restartCarPlay(reason: reason, preservingBackgroundAudio: self.keepAlive.isRunning, recoveringYadea: true)
             } else {
                 self.requestRestart(reason: reason)
             }
@@ -2662,7 +2676,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         }
         restartCarPlay(reason: reason, forPerformance: true)
     }
-    private func restartCarPlay(reason: String, forPerformance: Bool = false, preservingBackgroundAudio: Bool = false, recoveringNinebot: Bool = false) {
+    private func restartCarPlay(reason: String, forPerformance: Bool = false, preservingBackgroundAudio: Bool = false, recoveringNinebot: Bool = false, recoveringYadea: Bool = false) {
         guard running, modeControl.selectedSegmentIndex == 1 else { return }
         if forPerformance {
             guard autoRestarts < 2 else { return }
@@ -2676,11 +2690,15 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
              preservingProjectionActivity: true)
         let restartID = UUID()
         localStartupID = restartID
-        if preservingBackgroundAudio && !recoveringNinebot { log(CWL("浏览器已连回，保留后台保持并尝试恢复 CarPlay")) }
+        if preservingBackgroundAudio && recoveringYadea {
+            log(CWL("雅迪已连回，保留后台保持并尝试恢复 CarPlay"))
+        } else if preservingBackgroundAudio && !recoveringNinebot {
+            log(CWL("浏览器已连回，保留后台保持并尝试恢复 CarPlay"))
+        }
         statusLabel.text = CWL("正在按新的画面设置重启 CarPlay…")
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
             guard let self, !self.running, !self.waitingForNetwork, self.localStartupID == restartID else { return }
-            if (preservingBackgroundAudio || recoveringNinebot), self.outputMode != recoveryOutput {
+            if (preservingBackgroundAudio || recoveringNinebot || recoveringYadea), self.outputMode != recoveryOutput {
                 if recoveringNinebot { self.stopVehicleProjection() }
                 self.keepAlive.stop()
                 self.endProjectionActivity()
@@ -2689,14 +2707,16 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             self.reportedScreen = keepScreen; self.primaryViewer = keepViewer
             self.lightLevel = level; self.autoRestarts = count
             self.restartingAutomatically = true
+            if recoveringYadea { self.allowBackgroundNetworkStartup = true }
             self.toggleReceiver()
             self.restartingAutomatically = false
             if !self.running, !self.waitingForNetwork { self.endProjectionActivity() }
-            guard preservingBackgroundAudio || recoveringNinebot else { return }
+            guard preservingBackgroundAudio || recoveringNinebot || recoveringYadea else { return }
             guard self.running, let attemptID = self.localStartupID, attemptID != restartID else {
                 if !self.waitingForNetwork { self.keepAlive.stop() }
                 return
             }
+            guard !recoveringYadea else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
                 guard let self, self.running, self.localStartupID == attemptID,
                       recoveringNinebot ? self.ninebotSourceRecoveryPending : self.browserBackgroundRecovery == .awaitingVideo else { return }

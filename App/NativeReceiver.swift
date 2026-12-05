@@ -66,6 +66,9 @@ final class NativeReceiver {
     private var lastNinebotVideoAt: TimeInterval?
     private var ninebotReconnectProbe = UUID()
     var onNinebotState: ((String) -> Void)?
+    var onStaleYadeaSource: (() -> Void)?
+    private var lastYadeaVideoAt: TimeInterval?
+    private var yadeaReconnectProbe: UUID?
     var onMotorcycleState: ((String) -> Void)?
     private let motorcycle = MotorcycleOutput(name: "motorcycle")
     private let kove24 = KoveOutput()
@@ -124,6 +127,23 @@ final class NativeReceiver {
                       ReceiverConfiguration.wifiIPv4Address() == address else { return }
                 self.log(CWL("九号仪表已重新回应，但本机 CarPlay 未恢复新画面"))
                 DispatchQueue.main.async { [weak self] in self?.onStaleNinebotSource?() }
+            }
+        }
+    }
+
+    private func watchYadeaVideoAfterReconnect(address: String, run: UUID) {
+        queue.async { [weak self] in
+            guard let self, self.generation == run else { return }
+            let probe = UUID(), reconnectAt = ProcessInfo.processInfo.systemUptime
+            self.yadeaReconnectProbe = probe
+            self.queue.asyncAfter(deadline: .now() + 3) { [weak self] in
+                guard let self, self.generation == run, self.yadeaReconnectProbe == probe,
+                      ReceiverConfiguration.wifiIPv4Address() == address else { return }
+                let staleVideo = (self.lastYadeaVideoAt ?? 0) < reconnectAt
+                let hasEvent = self.sessions.values.contains { $0.media?.hasEventChannel == true }
+                guard staleVideo || !hasEvent else { return }
+                self.log(CWL("雅迪仪表已重新连上，但本机 CarPlay 未恢复新画面，正在重建 CarPlay 会话"))
+                DispatchQueue.main.async { [weak self] in self?.onStaleYadeaSource?() }
             }
         }
     }
@@ -241,6 +261,7 @@ final class NativeReceiver {
                     let target = profile.transport == .yadea
                         ? address
                         : (address.isEmpty ? (PxcConnection.gateway(for: configuration.address) ?? profile.defaultAddress) : address)
+                    let yadeaRun = self.generation
                     self.motorcycle.start(localAddress: configuration.address, targetAddress: target,
                         device: configuration.motorcycleBluetoothID, profile: profile,
                         eryaVideoPort: configuration.eryaVideoPort, eryaControlPort: configuration.eryaControlPort,
@@ -249,6 +270,9 @@ final class NativeReceiver {
                         yadeaFPSPreset: configuration.yadeaFPSPreset,
                         yadeaQualityPreset: configuration.yadeaQualityPreset,
                         yadeaAutoReconnect: configuration.yadeaAutoReconnect,
+                        onYadeaReconnected: profile.transport == .yadea ? { [weak self] address in
+                            self?.watchYadeaVideoAfterReconnect(address: address, run: yadeaRun)
+                        } : nil,
                         onState: state, onLog: log, requestKeyframe: keyframe)
                 }
             }
@@ -514,6 +538,8 @@ final class NativeReceiver {
         generation = UUID(); listener?.cancel(); listener = nil
         receivedBrowserVideo = false
         lastNinebotVideoAt = nil
+        lastYadeaVideoAt = nil
+        yadeaReconnectProbe = nil
         videoOutput.stop()
         carLife.stop()
         zeeho.stop()
@@ -701,6 +727,9 @@ final class NativeReceiver {
                         else if profile.transport == .kove24 { self.kove24.append(data, codec: codec, keyframe: keyframe) }
                         else if profile.transport == .easyConn { self.motorcyclePXC.append(data, codec: codec, keyframe: keyframe) }
                         else if profile.transport != .kove450RRH264 || self.koveVideoSource.accepts(media.videoSourceID) {
+                            if profile.transport == .yadea {
+                                self.lastYadeaVideoAt = ProcessInfo.processInfo.systemUptime
+                            }
                             self.motorcycle.append(data, codec: codec, keyframe: keyframe)
                         }
                     }
