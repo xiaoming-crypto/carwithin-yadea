@@ -89,9 +89,9 @@ jobs:
             )
             EXISTING=$(gh issue list --state open --search "\"${ISSUE_TITLE}\" in:title" --json number --jq '.[0].number // empty' || true)
             if [ -n "$EXISTING" ]; then
-              gh issue comment "$EXISTING" --body "$ISSUE_BODY"
+              gh issue comment "$EXISTING" --body "$ISSUE_BODY" || echo "::warning::Unable to create or comment on conflict issue (check repository Issues setting and workflow permissions)."
             else
-              gh issue create --title "$ISSUE_TITLE" --body "$ISSUE_BODY"
+              gh issue create --title "$ISSUE_TITLE" --body "$ISSUE_BODY" || echo "::warning::Unable to create or comment on conflict issue (check repository Issues setting and workflow permissions)."
             fi
             exit 1
           fi
