@@ -1,43 +1,44 @@
 import Foundation
 
-/// Bounded, on-device diagnostics. No network upload; exclude logs from backups.
+/// App-wide diagnostic log store backed by `Documents/Diagnostics`.
+/// Keeps a short rolling log and retains more history in Debug Mode. Excluded from backups.
 enum LocalDiagnosticLog {
-    private static let queue = DispatchQueue(label: "CarWithin.diagnostic-log", qos: .utility)
-    private static let maximumBytes = 512 * 1024
-    private static var directory: URL {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Diagnostics", isDirectory: true)
+    private static let store = DiagnosticLogStore(
+        directory: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Diagnostics", isDirectory: true),
+        keepsBasicLog: true
+    )
+
+    static var isDebugModeEnabled: Bool {
+        get { store.isDebugModeEnabled }
+        set { store.isDebugModeEnabled = newValue }
     }
-    static func append(_ line: String) {
-        queue.async {
-            do {
-                var folder = directory
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                var values = URLResourceValues(); values.isExcludedFromBackup = true
-                try folder.setResourceValues(values)
-                let file = folder.appendingPathComponent("current.log")
-                if let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size >= maximumBytes {
-                    let previous = folder.appendingPathComponent("previous.log")
-                    try? FileManager.default.removeItem(at: previous)
-                    try FileManager.default.moveItem(at: file, to: previous)
-                }
-                // Defensive redaction for accidentally interpolated credentials in future logs.
-                let clean = line.replacingOccurrences(of: #"(?i)(password|pwd|privateKey|pairingKey)\s*[=:]\s*[^\s,}]+"#, with: "$1=<redacted>", options: .regularExpression)
-                let bytes = Data((clean.prefix(8192) + "\n").utf8)
-                if !FileManager.default.fileExists(atPath: file.path) {
-                    try bytes.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-                } else {
-                    let handle = try FileHandle(forWritingTo: file); defer { try? handle.close() }
-                    try handle.seekToEnd(); try handle.write(contentsOf: bytes)
-                }
-            } catch { /* Diagnostics must not stop a projection session. */ }
-        }
+
+    static func append(_ line: String, completion: (() -> Void)? = nil) {
+        store.append(line, completion: completion)
     }
+
+    static func storageSummary() -> DiagnosticLogStore.StorageSummary {
+        store.storageSummary()
+    }
+
+    static func listFiles() -> [DiagnosticLogStore.LogFile] {
+        store.listFiles()
+    }
+
+    static func readPreview(of fileURL: URL, completion: @escaping (DiagnosticLogStore.ContentPreview?) -> Void) {
+        store.readPreview(of: fileURL, completion: completion)
+    }
+
     static func export(_ completion: @escaping (URL?) -> Void) {
-        queue.async {
-            let content = ["previous.log", "current.log"].compactMap { try? Data(contentsOf: directory.appendingPathComponent($0)) }.reduce(Data(), +)
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("CarWithin-diagnostics.txt")
-            do { try content.write(to: url, options: .atomic); DispatchQueue.main.async { completion(url) } }
-            catch { DispatchQueue.main.async { completion(nil) } }
-        }
+        store.exportForSharing(completion: completion)
+    }
+
+    static func exportTransientLines(_ lines: [String], completion: @escaping (URL?) -> Void) {
+        store.exportTransientLines(lines, completion: completion)
+    }
+
+    static func clear(_ completion: (() -> Void)? = nil) {
+        store.clear(completion: completion)
     }
 }

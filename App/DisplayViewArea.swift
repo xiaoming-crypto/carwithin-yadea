@@ -36,18 +36,30 @@ struct DisplayViewArea: Equatable {
 
     // Persisted output ID for the 800X Hard instrument, whose own bar covers the bottom 30 pixels.
     private static let kove800XHardOutputID = 46
-    private static func key(_ output: Int) -> String { "carPlayViewArea.\(output)" }
+    private static let cfmoto800NKAdvancedOutputID = 67
 
-    static func load(output: Int, defaults: UserDefaults = .standard) -> DisplayViewArea {
-        guard let values = defaults.array(forKey: key(output)) as? [Int], values.count == 4 else { return output == kove800XHardOutputID ? DisplayViewArea(bottom: 30) : .full }
+    private static func key(_ output: Int, instrument: String?) -> String {
+        "carPlayViewArea.\(output)" + (instrument.map { "." + $0 } ?? "")
+    }
+
+    private static func defaultArea(output: Int) -> DisplayViewArea {
+        switch output {
+        case kove800XHardOutputID: return DisplayViewArea(bottom: 30)
+        case cfmoto800NKAdvancedOutputID: return DisplayViewArea(top: 22)
+        default: return .full
+        }
+    }
+
+    static func load(output: Int, instrument: String? = nil, defaults: UserDefaults = .standard) -> DisplayViewArea {
+        guard let values = defaults.array(forKey: key(output, instrument: instrument)) as? [Int], values.count == 4 else { return defaultArea(output: output) }
         return DisplayViewArea(left: values[0], right: values[1], top: values[2], bottom: values[3])
     }
 
-    func save(output: Int, defaults: UserDefaults = .standard) {
-        if isFull && output != Self.kove800XHardOutputID {
-            defaults.removeObject(forKey: Self.key(output))
+    func save(output: Int, instrument: String? = nil, defaults: UserDefaults = .standard) {
+        if self == Self.defaultArea(output: output) {
+            defaults.removeObject(forKey: Self.key(output, instrument: instrument))
         } else {
-            defaults.set([left, right, top, bottom], forKey: Self.key(output))
+            defaults.set([left, right, top, bottom], forKey: Self.key(output, instrument: instrument))
         }
     }
 }

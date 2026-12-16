@@ -114,8 +114,11 @@ enum TailingDisplayProfile: Equatable, Sendable {
     /// 2026 款极核 AE4i Pro+ 这类新一代 6.2 寸仪表：面板像素 2048×968
     /// （1024×484 的 2 倍），媒体配置阶段就上报这个尺寸。
     case zeehoAE4i
-    /// 极核 AE5i Pro 6.2 寸仪表：媒体协商上报 1024×600，按 1024×600 一比一请求 CarPlay 画面。
+    /// 极核 AE5i/AE5i Pro 6.2 寸仪表：媒体协商上报 1024×600，上下状态栏各遮挡约 58 px；
+    /// 按 1024×484 全屏请求 CarPlay 后居中补黑输出 1024×600，可贴边满铺且避免 viewArea 圆角内缩。
     case zeehoAE5i
+    /// 极核 AE3 / AE3i 5 寸仪表：媒体协商上报 1600×770，按该尺寸原样编码。
+    case zeehoAE3
 
     var isZeeho: Bool { self != .tailing43 }
 
@@ -127,7 +130,17 @@ enum TailingDisplayProfile: Equatable, Sendable {
         case .zeehoSEPlus: return InstrumentFrameSize(width: 800, height: 480)
         // 按面板像素向 CarPlay 请求画面，缩放时才能一比一，不白白放大 2 倍。
         case .zeehoAE4i: return InstrumentFrameSize(width: 2048, height: 968)
+        case .zeehoAE5i: return InstrumentFrameSize(width: 1024, height: 484)
+        case .zeehoAE3: return InstrumentFrameSize(width: 1600, height: 770)
+        }
+    }
+
+    /// 仪表典型协商面板尺寸；默认与 `preferredSize` 一致。
+    /// AE5i/AE5i Pro 面板为 1024×600，上下状态栏各遮挡约 58 px，因此源画布 `preferredSize` 为 1024×484。
+    var panelSize: InstrumentFrameSize {
+        switch self {
         case .zeehoAE5i: return InstrumentFrameSize(width: 1024, height: 600)
+        default: return preferredSize
         }
     }
 
@@ -137,12 +150,13 @@ enum TailingDisplayProfile: Equatable, Sendable {
         switch self {
         case .zeehoAE4i: return 6
         case .zeehoAE5i: return 1.5
+        case .zeehoAE3: return 2.5
         default: return 1
         }
     }
 
     /// 2 倍屏上的文字边缘对量化很敏感，编码时优先画质而不是编码速度。
-    var prioritizesEncodingQuality: Bool { self == .zeehoAE4i }
+    var prioritizesEncodingQuality: Bool { self == .zeehoAE4i || self == .zeehoAE3 }
 
     func outputSize(for reported: InstrumentFrameSize) -> InstrumentFrameSize? {
         switch self {
@@ -161,7 +175,7 @@ enum TailingDisplayProfile: Equatable, Sendable {
                   reported.width >= reported.height, reported.width.isMultiple(of: 2),
                   reported.height.isMultiple(of: 2) else { return nil }
             return reported
-        case .zeehoAE4i, .zeehoAE5i:
+        case .zeehoAE4i, .zeehoAE5i, .zeehoAE3:
             // 仪表上报的多半就是它自己解码缓冲区的尺寸：2048×968 是 1024×484 面板的
             // 2 倍上报，AE5i Pro 上报 1024×600。按上报尺寸原样编码。
             guard (1024...2048).contains(reported.width), (480...1080).contains(reported.height),

@@ -38,6 +38,11 @@ The separate oxp-clink executable is from OpenXPlay-Stream, copyright 2026 OpenX
 licensed AGPL-3.0-only. It is not bundled into the iOS app.
 https://github.com/OpenXPlay/OpenXPlay-Stream
 
+Optional CarLink direct builds link oxp-clink, oxp-core and oxp-media from
+OpenXPlay-Stream at 5bedbd0713d6262c6f58cdbb75e31c2aaca2b598, licensed AGPL-3.0-only.
+Tools/build_carlink_direct.sh retrieves that source and applies the Darwin socket
+adjustment. See docs/carlink-direct.md for the corresponding build instructions.
+
 App/TailingProtocol.swift, TailingSocket.swift, TailingIdentity.swift,
 TailingConnection.swift and TailingH264Decoder.swift adapt xmz28's Ninebot Pro iOS
 implementation (NinebotPro/Networking/Tailing*.swift and Media/H264Decoder.swift).
@@ -154,3 +159,13 @@ KoveMirror (MIT)
 The experimental KOVE 800X 2024 Touring output uses the Kove24 Swift code
 from a contributor's CarWithin 1.5.71 source delivery, adapted from
 https://github.com/MapaX/KoveMirror. See LICENSES/KoveMirror-MIT.txt.
+
+CFMOTO 800MT-X (Portrait CFDL26, experimental)
+---------------------------------------------
+Experimental wire facts for the portrait CFMOTO 800MT-X MotoPlay / CFDL26
+instrument (portrait capture alignment, 0x10600 time sync reply, 0x10450 time
+query, post-CHECK_SN notify acknowledgements, and non-touch supportFunction=128
+CLIENT_INFO fields) were cross-checked against zanderp/open-cfmoto
+(https://github.com/zanderp/open-cfmoto, AGPL-3.0-or-later). Implemented
+independently on CarWithin's existing PxcConnection / CfmotoOutput (iOS) and
+TailingConnection (Android) stacks; subject to real-vehicle verification.

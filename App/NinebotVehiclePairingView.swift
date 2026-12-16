@@ -488,6 +488,12 @@ struct NinebotVehicleDiagnosticsLogView: View {
     var body: some View {
         Form {
             Section {
+                Toggle(CWL("记录每个蓝牙数据帧"), isOn: $connection.logsBluetoothFrames)
+            } footer: {
+                Text(CWL("连接状态和错误始终会记录。排查蓝牙问题时可开启逐帧日志。"))
+            }
+
+            Section {
                 if connection.debugLogs.isEmpty {
                     Text(CWL("暂无九号蓝牙日志。"))
                         .font(.footnote)

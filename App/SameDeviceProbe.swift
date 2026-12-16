@@ -17,7 +17,9 @@ final class SameDeviceProbe {
     private var configuration: ReceiverConfiguration?
     private var messageBytes = Data()
     private var requested = false
-    private var controlConnected = false
+    private var milestone: CarPlayMediaSession.StartupMilestone?
+    private var controlVerified = false
+    private var receivedVideo = false
     private var expectsLocalControl = true
     var onLog: ((String) -> Void)?
     var onFinished: ((String) -> Void)?
@@ -42,7 +44,7 @@ final class SameDeviceProbe {
                 } catch { self.finish(CWL("本机传输写入失败：{1}", [String(describing: error.localizedDescription)])) }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
-                guard let self, self.active, self.generation == run, !self.requested else { return }
+                guard let self, self.active, self.generation == run, !self.requested, !self.controlVerified else { return }
                 // Older iPhones may finish identification before announcing CarPlay availability.
                 // Keep the existing outer deadline and wait for the real availability notification.
                 if self.linked && self.authenticated && self.identified { return }
@@ -50,10 +52,27 @@ final class SameDeviceProbe {
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 45) { [weak self] in
                 guard let self, self.active, self.generation == run else { return }
-                if !self.requested {
+                if self.receivedVideo { return }
+                if !self.requested && !self.controlVerified {
                     self.finish(CWL("配件识别已完成，iPhone 尚未允许启动 CarPlay。"))
-                } else if self.expectsLocalControl && !self.controlConnected {
-                    self.finish(CWL("未收到 CarPlay 控制连接，请检查 Wi-Fi 名称和密码后重试。兼容信道通常可保持默认值。"))
+                } else if self.expectsLocalControl && !self.controlVerified {
+                    if configuration.usesLocalIOS16Compatibility && self.milestone == nil {
+                        self.finish(CWL("已请求启动 CarPlay，45 秒内未收到控制连接。请检查 Wi-Fi 后重试。"))
+                    } else {
+                        self.finish(CWL("CarPlay 控制连接尚未通过验证，请检查 Wi-Fi 后重试。"))
+                    }
+                } else if self.expectsLocalControl {
+                    if #available(iOS 17, *) { return }
+                    switch self.milestone {
+                    case .record:
+                        self.finish(CWL("CarPlay 已开始会话，但 45 秒内未请求视频流。"))
+                    case .screenSetup:
+                        self.finish(CWL("CarPlay 已请求视频流，但 45 秒内未连接视频通道。"))
+                    case .videoTCP:
+                        self.finish(CWL("CarPlay 视频通道已连接，但 45 秒内未收到首个关键帧。"))
+                    default:
+                        self.finish(CWL("CarPlay 控制连接已通过验证，但 45 秒内未收到首帧。"))
+                    }
                 }
             }
         } catch { finish(CWL("本机传输失败：{1}", [String(describing: error.localizedDescription)])) }
@@ -61,12 +80,22 @@ final class SameDeviceProbe {
     func stop() {
         active = false; generation = UUID(); transport.stop(); transport.onData = nil; parser = IAP2Parser()
         identity = nil; configuration = nil; messageBytes = Data(); sequence = 0x10; acknowledgement = 0
-        session = 1; lastPayloadSequence = nil; linked = false; authenticated = false; identified = false; requested = false; controlConnected = false
+        session = 1; lastPayloadSequence = nil; linked = false; authenticated = false; identified = false; requested = false; controlVerified = false; receivedVideo = false
+        milestone = nil
     }
-    func didConnectControl() {
+    func noteStartupMilestone(_ next: CarPlayMediaSession.StartupMilestone) {
+        guard active, expectsLocalControl, !receivedVideo,
+              next.rawValue > (milestone?.rawValue ?? -1) else { return }
+        milestone = next
+    }
+    func didVerifyControl() {
+        guard active, !controlVerified else { return }
+        controlVerified = true
+        stage(CWL("CarPlay 控制连接已验证，等待视频"))
+    }
+    func didReceiveVideo() {
         guard active else { return }
-        controlConnected = true
-        stage(CWL("CarPlay 控制连接已建立，正在协商会话"))
+        receivedVideo = true
     }
     private func requestSession(_ configuration: ReceiverConfiguration) throws {
         let wifi = try AccessoryMessages.WiFi(ssid: configuration.ssid, password: configuration.password, channel: configuration.wifiChannel)
@@ -142,13 +171,13 @@ final class SameDeviceProbe {
                     onLog?(CWL("CarPlay 可用传输 {1}：{2}", [String(describing: group.id), String(describing: value)]))
                 }
             }
-            if controlConnected || (!expectsLocalControl && requested) { return }
+            if controlVerified || (!expectsLocalControl && requested) { return }
             try requestSession(configuration)
             if !requested && expectsLocalControl {
                 let run = generation
                 for delay in [3.0, 6.0, 9.0] {
                     DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                        guard let self, self.active, self.generation == run, !self.controlConnected else { return }
+                        guard let self, self.active, self.generation == run, !self.controlVerified else { return }
                         do { try self.requestSession(configuration) }
                         catch { self.finish(CWL("会话重试失败：{1}", [String(describing: error)])) }
                     }

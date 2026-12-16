@@ -26,9 +26,13 @@ public final class TailingProtocol {
     }
     static byte[] message(int command,int id,String json) {
         byte[] payload=json==null?new byte[0]:json.getBytes(StandardCharsets.UTF_8);
-        int size=16+payload.length;
+        return messageBytes(command,id,payload);
+    }
+    static byte[] messageBytes(int command,int id,byte[] payload) {
+        byte[] body=payload==null?new byte[0]:payload;
+        int size=16+body.length;
         return ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN).putInt(command).putInt(size)
-                .putInt(command^size).putInt(id).put(payload).array();
+                .putInt(command^size).putInt(id).put(body).array();
     }
     public static Message read(InputStream in)throws IOException {
         return read(in,false);

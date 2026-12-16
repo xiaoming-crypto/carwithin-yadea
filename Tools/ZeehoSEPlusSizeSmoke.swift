@@ -76,17 +76,22 @@ struct ZeehoSEPlusSizeSmoke {
         let doubledReply = TailingProtocol.mediaConfiguration(size: ae4i.preferredSize, h264: ae4i.isZeeho)
         precondition(Array(doubledReply) == [2, 0, 0, 0, 0x00, 0x08, 0xc8, 0x03])
         let ae5i = TailingDisplayProfile.zeehoAE5i
-        precondition(ae5i.preferredSize == InstrumentFrameSize(width: 1024, height: 600))
+        precondition(ae5i.preferredSize == InstrumentFrameSize(width: 1024, height: 484))
+        precondition(ae5i.panelSize == InstrumentFrameSize(width: 1024, height: 600))
         precondition(ae5i.bitrateScale == 1.5 && !ae5i.prioritizesEncodingQuality)
-        for (w, h) in [(1024, 600), (1024, 480), (1024, 484), (1920, 1080), (2048, 968)] {
-            let reported = InstrumentFrameSize(width: w, height: h)
+        for reported in [ae5i.panelSize, original, ae5i.preferredSize, InstrumentFrameSize(width: 1920, height: 1080), ae4i.preferredSize] {
             precondition(ae5i.outputSize(for: reported) == reported)
         }
         for (w, h) in [(1023, 600), (1024, 599), (600, 1024), (800, 480), (2560, 1080)] {
             precondition(ae5i.outputSize(for: InstrumentFrameSize(width: w, height: h)) == nil)
         }
-        let ae5iReply = TailingProtocol.mediaConfiguration(size: ae5i.preferredSize, h264: ae5i.isZeeho)
+        let ae5iReply = TailingProtocol.mediaConfiguration(size: ae5i.panelSize, h264: ae5i.isZeeho)
         precondition(Array(ae5iReply) == [2, 0, 0, 0, 0x00, 0x04, 0x58, 0x02])
+        let ae3 = TailingDisplayProfile.zeehoAE3
+        let ae3Size = InstrumentFrameSize(width: 1600, height: 770)
+        precondition(ae3.preferredSize == ae3Size && ae3.panelSize == ae3Size)
+        precondition(ae3.outputSize(for: ae3Size) == ae3Size)
+        precondition(ae3.outputSize(for: InstrumentFrameSize(width: 1601, height: 770)) == nil)
         let nonDefault = InstrumentFrameSize(width: 854, height: 480)
         let response = TailingProtocol.mediaConfiguration(size: nonDefault, h264: sePlus.isZeeho)
         precondition(Array(response) == [2, 0, 0, 0, 0x56, 0x03, 0xe0, 0x01])

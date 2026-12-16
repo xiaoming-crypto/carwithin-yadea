@@ -121,4 +121,57 @@ class BmsMeterProtocolTest {
             .sample(read.copy(volts = 68.5), 1111, 253)
         assertTrue(ride.voltageCsv().endsWith("0.253,1.111,68.500,69.700,68.500,true,interval\r\n"))
     }
+
+    @Test fun cfmoto800MtxProfileCaptureAndTimeSync() {
+        val profile = InstrumentModel.CFMOTO_800MTX.profile!!
+        assertEquals(448, profile.width())
+        assertEquals(736, profile.height())
+        assertEquals(30, profile.avcLevel())
+        assertEquals(profile, StreamProfile.decode(profile.encode()))
+        assertTrue(profile.easyConn())
+        assertTrue(profile.cfmoto800Mtx())
+        assertTrue(InstrumentModel.CFMOTO_800MTX.usesNamedAp)
+        assertTrue(InstrumentModel.CFMOTO_800MTX.matches("CFMOTO-1234AB"))
+        assertTrue(InstrumentModel.CFMOTO_800MTX.matches("DIRECT-CFMOTO_ABCD"))
+
+        val pxc800 = ByteBuffer.allocate(30).order(ByteOrder.LITTLE_ENDIAN)
+        pxc800.putShort(800).putShort(951).putInt(8, 2).put(29, 1.toByte())
+        assertArrayEquals(hex("020000002003B00301"), TailingConnection.easyConnCaptureReply(pxc800.array(), true))
+
+        val hdPortrait = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+            .putShort(720).putShort(1280).putInt(30).putInt(2).array()
+        val hdReply = TailingConnection.easyConnCaptureReply(hdPortrait, true)
+        val parsedHd = ByteBuffer.wrap(hdReply).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(720, java.lang.Short.toUnsignedInt(parsedHd.getShort(4)))
+        assertEquals(1280, java.lang.Short.toUnsignedInt(parsedHd.getShort(6)))
+
+        try {
+            TailingConnection.easyConnCaptureReply(hdPortrait, false)
+            fail("Expected default EasyConn to reject height > 1080")
+        } catch (_: java.io.IOException) { }
+
+        val oversized = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+            .putShort(1200).putShort(1920).putInt(30).putInt(2).array()
+        try {
+            TailingConnection.easyConnCaptureReply(oversized, true)
+            fail("Expected 800MT-X to reject total pixels > 1920*1080")
+        } catch (_: java.io.IOException) { }
+
+        val validSync = ByteArray(45)
+        validSync[0] = -2; validSync[8] = 1
+        "2026-12-06 11:30:00.123000000".toByteArray().copyInto(validSync, 16)
+        assertArrayEquals(validSync, TailingConnection.easyConnTimeSyncReply(validSync))
+
+        val epochSync = ByteArray(45)
+        "1970-01-01 00:00:05.000000000".toByteArray().copyInto(epochSync, 16)
+        val epochReply = TailingConnection.easyConnTimeSyncReply(epochSync)
+        assertEquals(45, epochReply.size)
+        val stamp = String(epochReply, 16, 29, Charsets.UTF_8)
+        assertFalse(stamp.startsWith("1970"))
+        assertTrue(stamp.contains(":"))
+
+        val emptyReply = TailingConnection.easyConnTimeSyncReply(ByteArray(0))
+        assertEquals(45, emptyReply.size)
+        assertEquals(-2, ByteBuffer.wrap(emptyReply).order(ByteOrder.LITTLE_ENDIAN).getInt(0))
+    }
 }

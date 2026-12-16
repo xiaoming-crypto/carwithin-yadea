@@ -8,8 +8,15 @@ struct SupporterDirectory: Codable {
     let supporters: [Supporter]
     let contributors: [Contributor]
 
+    let emberSupporterIDs: Set<String>?
+
     enum CodingKeys: String, CodingKey {
         case schemaVersion = "schema_version", revision, updatedAt = "updated_at", supporters, contributors
+        case emberSupporterIDs = "ember_supporter_ids"
+    }
+
+    func displayTier(for supporter: Supporter) -> Int {
+        supporter.color == .gold && emberSupporterIDs?.contains(supporter.id) == true ? 6 : supporter.tier
     }
 
     struct Supporter: Codable {
@@ -67,7 +74,14 @@ struct SupporterDirectory: Codable {
             Contributor(name: "Leon", contribution: "提供 10 个实验仪表档位的适配源码", category: "code"),
             Contributor(name: "XiAn-JackMa", contribution: "车把音量键映射、自动拨回与春风 150SCF 实测", category: "code", github: "XiAn-JackMa"),
             Contributor(name: "JerryFake", contribution: "张雪 820R 仪表适配与实车测试", category: "code", github: "JerryFake"),
-            Contributor(name: "nfx3636245877-dotcom", contribution: "BMS 后台卡片渲染优化与实车反馈", category: "code", github: "nfx3636245877-dotcom")
+            Contributor(name: "nfx3636245877-dotcom", contribution: "BMS 后台卡片渲染、ANT 回前台重连与实车反馈", category: "code", github: "nfx3636245877-dotcom"),
+            Contributor(name: "kanen321", contribution: "春风 800MT-X 仪表适配、双通道保活与竖屏画幅", category: "code", github: "kanen321"),
+            Contributor(name: "silas-zones", contribution: "无极 250RR 仪表适配及实车测试图案验证", category: "code", github: "silas-zones"),
+            Contributor(name: "FANpingan", contribution: "Android 荣耀 CarLife 转换盒连接修复", category: "code", github: "FANpingan"),
+            Contributor(name: "Yont502", contribution: "极核 AE3／AE3i 五寸档位与协议验证", category: "code", github: "Yont502"),
+            Contributor(name: "zhanxin-xu", contribution: "Android 凯越 450RR 曼岛一代、亿连蓝牙和高德完整地图适配", category: "code", github: "zhanxin-xu"),
+            Contributor(name: "lzmdps", contribution: "Android OPPO Car+ 的高德完整地图适配", category: "code", github: "lzmdps"),
+            Contributor(name: "zzw757026112-oss", contribution: "CarWithinPro 的 iOS 16 启动时序修复参考", category: "research", github: "zzw757026112-oss")
         ]
         return bundled + contributors.filter { person in
             !bundled.contains { $0.name == person.name || (person.github != nil && $0.github == person.github) }

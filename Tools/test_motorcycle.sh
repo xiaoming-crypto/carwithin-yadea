@@ -9,6 +9,6 @@ swiftc -swift-version 5 \
   "$project_root/App/EasyConnDiscovery.swift" \
   "$project_root/App/EryaProtocol.swift" "$project_root/App/EryaConnection.swift" \
   "$project_root/App/YunmoProtocol.swift" "$project_root/App/YunmoConnection.swift" \
-  "$project_root/App/ThinkerRideProtocol.swift" "$project_root/App/ThinkerRideConnection.swift" "$project_root/App/MotorcycleProfile.swift" \
+  "$project_root/App/ThinkerRideProtocol.swift" "$project_root/App/ThinkerRideConnection.swift" "$project_root/App/MotorcycleProfile.swift" "$project_root/App/DisplayViewArea.swift" \
   "$project_root/Tools/MotorcycleProtocolSmoke.swift" -o "$work_dir/motorcycle-test"
 "$work_dir/motorcycle-test"

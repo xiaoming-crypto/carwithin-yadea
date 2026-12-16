@@ -24,11 +24,13 @@ enum TailingProtocol {
         return data
     }
 
-    static func readControl(_ read: (Int) throws -> Data) throws -> Control {
+    static func readControl(maximumLength: UInt32 = 65_536, requiresXORTag: Bool = true,
+                            _ read: (Int) throws -> Data) throws -> Control {
         let head = try read(16)
         guard head.count == 16 else { throw TailingError.protocolFailure(CWL("控制头截断")) }
         let command = head.uint32LE(0), length = Int(head.uint32LE(4))
-        guard (16...65_536).contains(length), head.uint32LE(8) == command ^ UInt32(length) else {
+        guard (16...Int(maximumLength)).contains(length),
+              !requiresXORTag || head.uint32LE(8) == command ^ UInt32(length) else {
             throw TailingError.protocolFailure(CWL("控制帧长度或异或校验错误"))
         }
         // iOS 样本第 4 字段存在非零值；保存并在回复时回显，不将其强制视为零。

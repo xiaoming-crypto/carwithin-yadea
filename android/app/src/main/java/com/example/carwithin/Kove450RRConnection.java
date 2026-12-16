@@ -44,7 +44,7 @@ final class Kove450RRConnection implements AutoCloseable {
         nextKeepalive = android.os.SystemClock.elapsedRealtime() + 2000;
     }
 
-    private static void connect(Socket socket, P2pController.Route route, int port) throws IOException {
+    static void connect(Socket socket, P2pController.Route route, int port) throws IOException {
         if (route.network() != null) route.network().bindSocket(socket);
         socket.bind(new InetSocketAddress(route.local(), 0));
         socket.connect(new InetSocketAddress(route.remote(), port), 4000);
@@ -151,7 +151,7 @@ final class Kove450RRConnection implements AutoCloseable {
         return wire.toByteArray();
     }
 
-    private static ByteBuffer packet(int command, int length) {
+    static ByteBuffer packet(int command, int length) {
         return ByteBuffer.allocate(12 + length).order(ByteOrder.LITTLE_ENDIAN)
             .put((byte) 0xaa).put((byte) 0xbb).put((byte) 0xcc).put((byte) command)
             .putInt(0).putInt(length);

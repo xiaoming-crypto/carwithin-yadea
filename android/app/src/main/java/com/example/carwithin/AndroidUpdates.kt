@@ -39,16 +39,21 @@ internal object AndroidUpdates {
 
     private data class Candidate(val release: Release, val assets: JSONArray, val published: String)
 
+    internal fun due(now: Long, previous: Long, failed: Boolean, snoozedUntil: Long): Boolean {
+        val interval = if (failed) 15 * 60_000L else DAY
+        return now >= snoozedUntil && (previous == 0L || now < previous || now - previous >= interval)
+    }
+
     fun isDue(context: Context): Boolean {
         val prefs = context.getSharedPreferences("android_updates", Context.MODE_PRIVATE)
         val previous = prefs.getLong("last_check", 0)
         val now = System.currentTimeMillis()
-        return now >= prefs.getLong("snoozed_until", 0) && (now < previous || now - previous >= DAY)
+        return due(now, previous, prefs.getBoolean("last_failed", false), prefs.getLong("snoozed_until", 0))
     }
 
-    fun markChecked(context: Context) {
+    fun markChecked(context: Context, failed: Boolean = false) {
         context.getSharedPreferences("android_updates", Context.MODE_PRIVATE).edit()
-            .putLong("last_check", System.currentTimeMillis())
+            .putBoolean("last_failed", failed).putLong("last_check", System.currentTimeMillis())
             .apply()
     }
 
@@ -76,25 +81,26 @@ internal object AndroidUpdates {
     }
 
     suspend fun inspect(): Update? = withContext(Dispatchers.IO) {
-        var firstFailure: Exception? = null
-        val updates = candidates().mapNotNull { entry ->
-            try {
-                metadata(entry)
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                if (firstFailure == null) firstFailure = error
-                null
-            }
-        }
-        updates.maxWithOrNull(compareBy<Update> { it.build }.thenBy { it.release.tag.startsWith("android-") })
-            ?: firstFailure?.let { throw it }
+        inspectWith(::read)
     }
 
-    private fun candidates(includeLegacy: Boolean = false): List<Candidate> {
+    // Android releases use monotonically increasing version tags. Never hide a failed
+    // latest manifest behind a successful check of an older release.
+    internal fun inspectWith(fetch: (String, Int) -> String): Update? {
+        val newest = candidates(fetch = fetch).maxWithOrNull(
+            compareBy<Candidate> { part(it, 0) }.thenBy { part(it, 1) }.thenBy { part(it, 2) }
+                .thenBy { it.release.tag.startsWith("android-") }
+        ) ?: return null
+        return metadata(newest, fetch)
+    }
+
+    private fun part(candidate: Candidate, index: Int) =
+        candidate.release.tag.substringAfter('v').split('.').getOrNull(index)?.toInt() ?: 0
+
+    private fun candidates(includeLegacy: Boolean = false, fetch: (String, Int) -> String = ::read): List<Candidate> {
         val result = mutableListOf<Candidate>()
         for (page in 1..5) {
-            val values = JSONArray(read("$API?per_page=30&page=$page", 4 * 1024 * 1024))
+            val values = JSONArray(fetch("$API?per_page=30&page=$page", 4 * 1024 * 1024))
             for (index in 0 until values.length()) {
                 candidate(values.getJSONObject(index), includeLegacy)?.let(result::add)
             }
@@ -117,14 +123,14 @@ internal object AndroidUpdates {
             assets, maxOf(published, manifest?.optString("created_at").orEmpty()))
     }
 
-    private fun metadata(candidate: Candidate): Update {
+    private fun metadata(candidate: Candidate, fetch: (String, Int) -> String = ::read): Update {
         val tag = candidate.release.tag
         val manifest = checkNotNull(candidate.assets.asset(MANIFEST))
         val manifestUrl = "$REPO/releases/download/$tag/$MANIFEST"
         check(manifest.getString("browser_download_url") == manifestUrl && manifest.getLong("size") in 1..131_072) {
             "Android 更新清单地址或大小无效"
         }
-        val json = JSONObject(read(manifestUrl, 131_072))
+        val json = JSONObject(fetch(manifestUrl, 131_072))
         val version = json.getString("versionName")
         val build = json.getInt("versionCode")
         val minSdk = json.optInt("minSdk", 26)

@@ -8,6 +8,7 @@ final class ChoiceMenu: UIControl {
         let indices: [Int]
     }
     /// Groups reference the original flat indices, preserving callers and saved selections.
+    var leadingGroups: [Group] = [] { didSet { refresh() } }
     var groups: [Group] = [] { didSet { refresh() } }
     private var items: [String]
     private let wrapsTitle: Bool
@@ -43,6 +44,11 @@ final class ChoiceMenu: UIControl {
         refresh()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func replaceItems(_ titles: [String]) {
+        items = titles
+        refresh()
+    }
 
     func setTitle(_ title: String?, forSegmentAt index: Int) {
         guard items.indices.contains(index) else { return }
@@ -89,16 +95,22 @@ final class ChoiceMenu: UIControl {
                 self.sendActions(for: .valueChanged)
             }
         }
-        let grouped = Set(groups.flatMap(\.indices))
-        var children: [UIMenuElement] = items.indices.filter { !grouped.contains($0) }.map(action)
-        for group in groups {
+        func groupMenu(_ group: Group) -> UIMenu? {
             let indices = group.indices.filter { items.indices.contains($0) }
-            guard !indices.isEmpty else { continue }
-            let menu = UIMenu(title: group.title,
-                              image: indices.contains(selectedSegmentIndex) ? UIImage(systemName: "checkmark") : nil,
-                              children: indices.map(action))
-            children.append(menu)
+            guard !indices.isEmpty else { return nil }
+            return UIMenu(title: group.title,
+                          image: indices.contains(selectedSegmentIndex) ? UIImage(systemName: "checkmark") : nil,
+                          options: group.title.isEmpty ? .displayInline : [],
+                          children: indices.map(action))
         }
+        let grouped = Set((groups + leadingGroups).flatMap(\.indices))
+        var children: [UIMenuElement] = items.indices.filter { !grouped.contains($0) }.map(action)
+        children.append(contentsOf: groups.compactMap(groupMenu))
+        let leading: [UIMenuElement] = leadingGroups.flatMap { group -> [UIMenuElement] in
+            if group.title.isEmpty { return group.indices.filter { items.indices.contains($0) }.map(action) }
+            return groupMenu(group).map { [$0] } ?? []
+        }
+        if !leading.isEmpty { children.insert(UIMenu(title: "", options: .displayInline, children: leading), at: 0) }
         button.menu = UIMenu(children: children)
         invalidateIntrinsicContentSize()
         // As a table accessory view the frame is not managed by Auto Layout.
@@ -379,9 +391,9 @@ final class SettingsPageController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
         guard let delete = sections[indexPath.section].rows[indexPath.row].onDelete else { return nil }
+        let title = sections[indexPath.section].rows[indexPath.row].title
         let configuration = UISwipeActionsConfiguration(actions: [UIContextualAction(style: .destructive, title: CWL("删除")) { [weak self] _, _, done in
             guard let self else { done(false); return }
-            let title = self.sections[indexPath.section].rows[indexPath.row].title
             let confirmation = UIAlertController(title: CWL("删除“{1}”？", [String(describing: title)]), message: CWL("删除后无法撤销。"), preferredStyle: .alert)
             confirmation.addAction(UIAlertAction(title: CWL("取消"), style: .cancel) { _ in done(false) })
             confirmation.addAction(UIAlertAction(title: CWL("删除"), style: .destructive) { _ in

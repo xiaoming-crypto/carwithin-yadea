@@ -70,6 +70,18 @@ public class ProfileTest {
         assertTrue(StreamProfile.zeeho62().acceptsMediaSize(1024,488));
     }
 
+    @Test public void zeehoAe3KeepsNative1600x770(){
+        StreamProfile ae3=StreamProfile.zeehoAe3();
+        assertEquals(1600,ae3.width());
+        assertEquals(770,ae3.height());
+        assertEquals(StreamProfile.Transport.ZEEHO_TCP,ae3.transport());
+        assertTrue(ae3.usesNewZeehoMedia());
+        assertTrue(ae3.acceptsMediaSize(1600,770));
+        assertFalse(ae3.acceptsMediaSize(1024,480));
+        assertTrue(ae3.label().contains("AE3"));
+        assertEquals(ae3,StreamProfile.decode(ae3.encode()));
+    }
+
     @Test public void koveFramesCarryEachNalInItsOwnEnvelope() throws Exception {
         byte[] encoded = Kove450RRConnection.packetize(
             new byte[]{0,0,0,1,0x67,17,0,0,1,0x65,34}, 0x01020304);

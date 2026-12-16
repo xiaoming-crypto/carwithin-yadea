@@ -16,12 +16,10 @@ private func require(_ value: Bool, _ message: String) throws {
     if !value { throw MediaSmokeError(message: message) }
 }
 
-/// Real VT H.264 → decoder → Core Image JPEG → pull-frame socket round trip on loopback.
-func tailingMediaSmoke() throws {
+private func encodeKeyframe(width: Int, height: Int) throws -> Data {
     let encoded = MediaBox<Data?>(nil)
-    let failure = MediaBox<Error?>(nil)
     var encoder: VTCompressionSession?
-    let status = VTCompressionSessionCreate(allocator: nil, width: 960, height: 544,
+    let status = VTCompressionSessionCreate(allocator: nil, width: Int32(width), height: Int32(height),
         codecType: kCMVideoCodecType_H264, encoderSpecification: nil, imageBufferAttributes: nil,
         compressedDataAllocator: nil, outputCallback: { ref, _, status, _, sample in
             guard let ref, status == noErr, let sample, let format = CMSampleBufferGetFormatDescription(sample),
@@ -52,22 +50,21 @@ func tailingMediaSmoke() throws {
             }
             box.set(output)
         }, refcon: Unmanaged.passUnretained(encoded).toOpaque(), compressionSessionOut: &encoder)
-    try require(status == noErr && encoder != nil, "创建真实 H.264 编码器")
-    guard let encoder else { return }
+    guard status == noErr, let encoder else { throw MediaSmokeError(message: "创建真实 H.264 编码器") }
     defer { VTCompressionSessionInvalidate(encoder) }
     VTSessionSetProperty(encoder, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
     var buffer: CVPixelBuffer?
-    try require(CVPixelBufferCreate(nil, 960, 544, kCVPixelFormatType_32BGRA,
+    try require(CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA,
         [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer) == kCVReturnSuccess, "创建测试画面")
-    guard let buffer else { return }
+    guard let buffer else { throw MediaSmokeError(message: "未创建测试画面") }
     CVPixelBufferLockBaseAddress(buffer, [])
     let stride = CVPixelBufferGetBytesPerRow(buffer)
     let base = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self)
-    for y in 0..<544 {
-        for x in 0..<960 {
+    for y in 0..<height {
+        for x in 0..<width {
             let offset = y * stride + x * 4
-            base[offset] = x < 480 ? 0 : 255
-            base[offset + 1] = 0; base[offset + 2] = x < 480 ? 255 : 0; base[offset + 3] = 255
+            base[offset] = x < width / 2 ? 0 : 255
+            base[offset + 1] = 0; base[offset + 2] = x < width / 2 ? 255 : 0; base[offset + 3] = 255
         }
     }
     CVPixelBufferUnlockBaseAddress(buffer, [])
@@ -76,7 +73,13 @@ func tailingMediaSmoke() throws {
         infoFlagsOut: nil) == noErr, "编码 H.264 首帧")
     VTCompressionSessionCompleteFrames(encoder, untilPresentationTimeStamp: .invalid)
     guard let accessUnit = encoded.get() else { throw MediaSmokeError(message: "未生成 H.264 数据") }
+    return accessUnit
+}
 
+/// Real VT H.264 → decoder → Core Image JPEG → pull-frame socket round trip on loopback.
+func tailingMediaSmoke() throws {
+    let accessUnit = try encodeKeyframe(width: 960, height: 544)
+    let failure = MediaBox<Error?>(nil)
     let announcement = try TailingSocket.listening(localIP: "127.0.0.1", port: 0)
     defer { announcement.close() }
     let reserved = try (0..<3).map { _ in try TailingSocket.listening(localIP: "127.0.0.1", port: 0) }
@@ -200,4 +203,87 @@ func tailingJPEGSizeSmoke() throws {
         options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.8])
     try require(!unchanged.reduced && unchanged.data == baseline, "小帧保留原质量")
     print("PASS: 复杂 JPEG 单帧 ≤24 KiB、480×272，最低质量兜底；简单画面保留原质量")
+}
+
+func tailingSevenMediaSmoke() throws {
+    let ip = "127.0.0.1"
+    let reserved = try (0..<3).map { _ in try TailingSocket.listening(localIP: ip, port: 0) }
+    let ports = try TailingSevenOutput.Ports(video: reserved[0].localPort, heartbeat: reserved[1].localPort,
+                                            control: reserved[2].localPort)
+    reserved.forEach { $0.close() }
+
+    let width = TailingSevenOutput.width
+    let height = TailingSevenOutput.height
+    let frame = try encodeKeyframe(width: width, height: height)
+    let wrongSize = try encodeKeyframe(width: 960, height: 544)
+    let units = try AnnexB.units(in: frame)
+    let parameterSets = units.filter { VideoCodec.h264.parameterSet($0) != nil }
+    let picture = units.filter { VideoCodec.h264.parameterSet($0) == nil }
+    func pack(_ units: [Data]) -> Data {
+        units.reduce(into: Data()) { $0.append(contentsOf: [0, 0, 0, 1]); $0.append($1) }
+    }
+    let expected = pack(parameterSets + picture)
+    let keyframeRequested = DispatchSemaphore(value: 0)
+    let output = TailingSevenOutput()
+    output.start(local: ip, instrument: ip, state: { _ in }, log: { print($0) },
+                 requestKeyframe: { keyframeRequested.signal() }, ports: ports)
+    defer { output.stop() }
+
+    func connect(_ port: UInt16) throws -> TailingSocket {
+        let s = try TailingSocket.create()
+        try s.connect(localIP: ip, remoteIP: ip, port: port)
+        return s
+    }
+    func attachVideo() throws -> TailingSocket {
+        let video = try connect(ports.video)
+        let header = try video.readExactly(69, timeout: 2)
+        try require(header[0] == 0 && header[1..<8] == Data("android".utf8), "视频头标识")
+        try require(header.be16(65) == UInt16(width) && header.be16(67) == UInt16(height), "视频头 1024×600")
+        try require(keyframeRequested.wait(timeout: .now() + 2) == .success, "接入后请求关键帧")
+        return video
+    }
+
+    let control = try connect(ports.control)
+    defer { control.close() }
+    let tuc = try control.readExactly(6, timeout: 2)
+    try require(tuc[0] == 0xee && tuc[1] == 0xfd, "TUC 控制握手")
+    let tucPayload = try control.readExactly(Int(tuc.be32(2)) + 1, timeout: 2)
+    try require(tucPayload.last == 0xff && String(decoding: tucPayload.dropLast(), as: UTF8.self).contains("TUC"),
+                "TUC 载荷和尾标记")
+    _ = try control.readExactly(16, timeout: 2) // 6-byte version query, 10-byte device type
+    let nickname = try control.readExactly(262, timeout: 2)
+    try require(nickname[0] == 1 && nickname[1] == 0x0c && nickname.be32(2) == 256 &&
+                nickname[6..<15] == Data("CarWithin".utf8), "昵称请求")
+    try control.write(Data([1, 1, 0, 0, 0, 0]))
+    let version = try control.readExactly(518, timeout: 2)
+    try require(version[0] == 1 && version[1] == 2 && version.be32(2) == 512 &&
+                version[6..<15] == Data("CarWithin".utf8), "版本请求应答")
+    try control.write(Data([1, 0x0e, 0, 0, 0, 0]))
+    let screen = try control.readExactly(10, timeout: 2)
+    try require(screen == Data([1, 0x0f, 0, 0, 0, 4, 0, 0, 0, 7]), "屏幕形状应答")
+    let heartbeat = try connect(ports.heartbeat)
+    defer { heartbeat.close() }
+    let pulse = try heartbeat.readExactly(6, timeout: 2)
+    try require(pulse == Data([2, 1, 0, 0, 0, 0]), "独立心跳")
+
+    let video = try attachVideo()
+    defer { video.close() }
+    output.append(wrongSize, codec: .h264)
+    let unexpected = try? video.readExactly(1, timeout: 0.15)
+    try require(unexpected == nil, "不发送与视频头尺寸不一致的画面")
+    output.append(frame, codec: .h264)
+    let delivered = try video.readExactly(expected.count, timeout: 2)
+    try require(delivered == expected, "发送 1024×600 H.264 参数集及关键帧")
+    video.close()
+
+    let reconnected = try attachVideo()
+    defer { reconnected.close() }
+    output.append(pack(picture), codec: .h264)
+    let recovered = try reconnected.readExactly(expected.count, timeout: 2)
+    try require(recovered == expected, "静止断开后再次连接时附带已保存的参数集")
+    output.stop()
+
+    let rebound = try TailingSocket.listening(localIP: ip, port: ports.video)
+    rebound.close()
+    print("PASS: 台铃 7 寸反连三通道、画布校验、静止断开重连、停止立即释放端口")
 }

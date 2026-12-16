@@ -53,9 +53,14 @@ code += '    func checkBrands() {\n' + brands + '''
         let kove = brands.filter { $0.1.contains(.kove450RRManIsland2) }
         precondition(kove.count == 1 && kove[0].0 == CWL("凯越") && kove[0].1.contains(.kove450RR)
                      && kove[0].1.contains(.kove800XHard) && !kove[0].1.contains(.koveInstrument))
+        precondition(brands.filter { $0.0 == CWL("春风") }.map { $0.1 } ==
+                     [[.cfmoto5, .cfmoto62, .cfmoto700MT, .cfmoto800MT, .cfmoto800MTX, .cfmoto675SRR, .cfmoto500SR]])
+        precondition(HeadUnitOutput.cfmoto800MTX.title.hasSuffix(CWL("（实验）")))
         precondition(brands.filter { $0.0 == CWL("本田") }.map { $0.1 } ==
                      [[.ns150la, .sundiroNS125LA, .ns150gx25, .wuyangNWG150]])
         precondition(brands.filter { $0.0 == CWL("豪爵") }.map { $0.1 } == [[.ufr150vvl]])
+        precondition(brands.filter { $0.0 == CWL("台铃") }.map { $0.1 } == [[.tailing, .tailingSeven]])
+        precondition(HeadUnitOutput.tailingSeven.title.hasSuffix(CWL("（实验）")))
         precondition(HeadUnitOutput.wuyangNWG150.title.hasSuffix(CWL("（实验）")))
         precondition(HeadUnitOutput.ufr150vvl.title.hasSuffix(CWL("（实验）")))
         precondition(brands.filter { $0.0 == CWL("张雪") }.map { $0.1 } == [[.zxmoto820r, .zxmoto25, .zxmoto26]])
@@ -68,7 +73,7 @@ code += '    func checkBrands() {\n' + brands + '''
             .kove450Rally, .kove800X, .shouqu, .zeehoAE4i, .koveInstrument, .zxmoto25, .zxmoto26, .ns150la,
             .sundiroNS125LA, .ns150gx25, .zongshenRT150E, .zeehoAE5i, .kove650, .qjSaisai450, .qjSaisai600RS, .cfmoto500SR,
             .vogeSR150C, .kove800XEasyConn, .kove800XTravel24, .kove450R, .kove450RR, .kove450RRHighPerf, .kove450RRManIsland2,
-            .kove800XHard, .shouqu5, .shouqu62, .shouqu5JPEG, .zxmoto820r, .zeehoAE6, .wuyangNWG150, .ufr150vvl]
+            .kove800XHard, .shouqu5, .shouqu62, .shouqu5JPEG, .zxmoto820r, .zeehoAE6, .wuyangNWG150, .ufr150vvl, .tailingSeven]
         for (id, expected) in known.enumerated() {
             precondition(expected.rawValue == id)
             if expected == .koveInstrument {
@@ -84,6 +89,21 @@ code += '    func checkBrands() {\n' + brands + '''
             precondition(defaults.integer(forKey: "headUnitOutputV2") == id)
             precondition(HeadUnitOutput.menuOrder.filter { $0 == expected }.count == 1)
         }
+        for (id, expected) in [(55, HeadUnitOutput.benelli552X2024), (56, .benelli552X2024Test2),
+                               (57, .benelli552X2025), (58, .benelli552X2026), (59, .zeehoAE3),
+                               (60, .zontes150D), (61, .cfmoto800MTX), (62, .voge250RR)] {
+            defaults.set(id, forKey: "headUnitOutputV2")
+            restore()
+            precondition(outputMode == expected && expected.rawValue == id)
+            persistSelection()
+            precondition(defaults.integer(forKey: "headUnitOutputV2") == id)
+            precondition(HeadUnitOutput.menuOrder.filter { $0 == expected }.count == 1)
+        }
+        defaults.set(201, forKey: "headUnitOutputV2")
+        restore()
+        precondition(outputMode == .carLinkDirect && outputMode.rawValue == 201)
+        persistSelection()
+        precondition(defaults.integer(forKey: "headUnitOutputV2") == 201)
         checkBrands()
         precondition(HeadUnitOutput.zxmoto820r.eylink && !HeadUnitOutput.zxmoto25.eylink && !HeadUnitOutput.zxmoto26.eylink)
         precondition(HeadUnitOutput.kove450RR.motorcycleProfile?.transport == .erya)
@@ -138,7 +158,7 @@ func verifyKoveSettings() {
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     KoveSettingsFixture(defaults: defaults).verify()
-    print("PASS settings: IDs 0...53, retired ID 27, manual reselection from 28/32/35 to 45, brand menus, independent JPEG/H.264 IP and ports, restart, KOVE EY and Shouqu routes")
+    print("PASS settings: IDs 0...62, retired ID 27, manual reselection from 28/32/35 to 45, brand menus, independent JPEG/H.264 IP and ports, restart, KOVE EY and Shouqu routes")
 }
 '''
 dest.write_text(code.replace('@objc private', 'private').replace('UserDefaults.standard', 'defaults'))

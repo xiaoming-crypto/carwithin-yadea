@@ -13,6 +13,7 @@ final class CarPlayPictureInPicture: NSObject {
     private var stopCompletions: [() -> Void] = []
     private var stopPending = false
     private var restoreAfterStop = false
+    private var presentedSource = false
     private var waitingForReadiness = false
     private var awaitingSystemStart = false
     private var acceptsStarts = true
@@ -33,8 +34,8 @@ final class CarPlayPictureInPicture: NSObject {
         self.surface = surface
         super.init()
         if #available(iOS 17.4, *) {
-            NotificationCenter.default.addObserver(self, selector: #selector(sourceReadinessChanged),
-                name: .AVSampleBufferDisplayLayerReadyForDisplayDidChange, object: surface.pictureInPictureLayer)
+            NotificationCenter.default.addObserver(self, selector: #selector(sourceReadinessChanged(_:)),
+                name: .AVSampleBufferDisplayLayerReadyForDisplayDidChange, object: nil)
         }
     }
 
@@ -47,9 +48,9 @@ final class CarPlayPictureInPicture: NSObject {
         controller = nil
     }
 
-    @objc private func sourceReadinessChanged() {
+    @objc private func sourceReadinessChanged(_ note: Notification) {
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+            guard let self, note.object as? AVSampleBufferDisplayLayer === self.surface.pictureInPictureLayer else { return }
             self.controller?.invalidatePlaybackState()
             self.sourceMayBeReady()
         }
@@ -255,6 +256,11 @@ final class CarPlayPictureInPicture: NSObject {
         let completions = stopCompletions
         stopCompletions.removeAll()
         discardController()
+        if presentedSource {
+            presentedSource = false
+            surface.replacePictureInPictureLayer()
+            onLog?("画中画关闭后已重建本机显示层")
+        }
         let shouldRestore = restoreAfterStop
         restoreAfterStop = false
         if shouldRestore { onRestore?() }
@@ -280,6 +286,7 @@ extension CarPlayPictureInPicture: AVPictureInPictureControllerDelegate {
 
     func pictureInPictureControllerDidStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         guard controller === pictureInPictureController else { return }
+        presentedSource = true
         clearStartState()
         guard acceptsStarts else {
             needsRebuild = true

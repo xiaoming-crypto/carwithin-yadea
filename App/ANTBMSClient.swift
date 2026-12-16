@@ -44,7 +44,9 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     private var channelAt: TimeInterval?
     private var lastValidAt: TimeInterval?
     private var retryDelay: TimeInterval = 2
-    private var disconnecting = Set<UUID>()
+    private var disconnecting: [UUID: TimeInterval] = [:]
+    private var reconnectPolicy = BMSReconnectPolicy()
+    private var foregroundObserver: NSObjectProtocol?
     private var access: BMSAccessStore.Access?
     private(set) var status = "未连接 BMS"
     private(set) var sample: ANTBMSSample?
@@ -106,21 +108,38 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         update("原板型已不再支持，请重新选择设备与板型", phase: .needsFamily)
         return true
     }
-    deinit { timer?.invalidate(); reconnectWork?.cancel(); scanTimeout?.cancel() }
+    deinit {
+        timer?.invalidate(); reconnectWork?.cancel(); scanTimeout?.cancel()
+        if let foregroundObserver { NotificationCenter.default.removeObserver(foregroundObserver) }
+    }
     func start() {
         guard !enabled else { return }
         enabled = true
         automaticReconnect = true
+        if foregroundObserver == nil {
+            foregroundObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                self?.handleForeground()
+            }
+        }
         if central == nil { central = CBCentralManager(delegate:self,queue:.main) }
         else if central?.state == .poweredOn { connectRememberedOrScan() }
         else { update("等待蓝牙可用", phase: .bluetoothUnavailable) }
         let timer = Timer(timeInterval:0.25,repeats:true) { [weak self] _ in self?.tick() }
         self.timer=timer;RunLoop.main.add(timer,forMode:.common)
     }
+    private func handleForeground() {
+        guard enabled, selectedFamily == .ant, automaticReconnect, peripheral == nil, central?.state == .poweredOn else { return }
+        reconnectWork?.cancel(); reconnectWork = nil
+        retryDelay = 2
+        connectRememberedOrScan()
+    }
     func stop() {
         enabled=false;scanRequested=false;timer?.invalidate();timer=nil
         reconnectWork?.cancel();reconnectWork=nil;scanTimeout?.cancel();scanTimeout=nil
-        central?.stopScan();pendingSelection=nil;lastReadingUptime=nil;clearConnection();update("未连接 BMS", phase: .idle)
+        if let foregroundObserver { NotificationCenter.default.removeObserver(foregroundObserver); self.foregroundObserver = nil }
+        central?.stopScan();pendingSelection=nil;lastReadingUptime=nil;disconnecting.removeAll();clearConnection();update("未连接 BMS", phase: .idle)
     }
     func scan() {
         guard enabled else { return }
@@ -205,6 +224,7 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         let id=selectedID
         pendingSelection=nil;lastReadingUptime=nil
         central?.stopScan();scanTimeout?.cancel();clearConnection();reconnectWork?.cancel();reconnectWork=nil
+        reconnectPolicy = BMSReconnectPolicy()
         if let id { BMSAccessStore.remove(id);defaults.removeObject(forKey:"bmsFamily."+id.uuidString) }
         defaults.removeObject(forKey:"antBMSPeripheral");defaults.removeObject(forKey:"antBMSName")
         if enabled { scan() } else { update("未选择 BMS") }
@@ -245,12 +265,24 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
             scanRequested=true;beginScan()
             return
         }
-        guard !disconnecting.contains(id) else{scheduleReconnect();return}
+        let now = ProcessInfo.processInfo.systemUptime
+        let action = reconnectPolicy.action(id: id, family: family, disconnectAge: disconnecting[id].map { now - $0 })
+        if action == .waitForDisconnect { scheduleReconnect(); return }
+        disconnecting.removeValue(forKey: id)
+        if action == .rescan {
+            scanRequested = true
+            beginScan()
+            return
+        }
         do {access=try BMSAccessStore.load(id)} catch {update(error.localizedDescription, phase: .needsAccess);return}
-        if let target=discovered[id] ?? central.retrievePeripherals(withIdentifiers:[id]).first {
+        let serviceUUIDs = Array(Set(family.channels.map(\.service))).map(CBUUID.init(string:))
+        let systemConnected = family == .ant ? central.retrieveConnectedPeripherals(withServices: serviceUUIDs).first { $0.identifier == id } : nil
+        if let target = systemConnected ?? discovered[id] ?? central.retrievePeripherals(withIdentifiers:[id]).first {
+            scanRequested = false
+            reconnectWork?.cancel(); reconnectWork = nil
             central.stopScan();scanTimeout?.cancel();peripheral=target;target.delegate=self
             parser=BMSReadOnlyProtocol(family:family,password:access?.password,mac:access?.mac)
-            connectedAt=ProcessInfo.processInfo.systemUptime
+            connectedAt=now
             update("正在连接 \(selectedName)（\(family.shortName)）…", phase: .connecting);central.connect(target)
         } else {scanRequested=true;beginScan()}
     }
@@ -267,6 +299,13 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         let timeout=DispatchWorkItem { [weak self] in
             guard let self,self.enabled else{return}
             self.central?.stopScan();self.scanRequested=false
+            if self.peripheral == nil, self.automaticReconnect, let id = self.selectedID,
+               self.reconnectPolicy.finishScan(id: id, family: self.selectedFamily) {
+                // Background scans may not receive a service advertisement. Try the saved UUID once.
+                self.onLog?("陆行重扫超时，尝试按已保存的设备标识连接")
+                self.connectRememberedOrScan()
+                return
+            }
             if self.peripheral==nil {
                 self.update(self.found.devices.isEmpty ? "未找到 BMS，请确认蓝牙模块已开启":"请选择自己的设备与板型", phase: self.selectedID == nil ? .idle : .reconnecting)
                 if self.selectedID != nil {self.scheduleReconnect()}
@@ -288,6 +327,10 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         discovered[item.identifier]=item
         // The existing 250 ms UI tick batches discovery. Telemetry and reconnects below stay immediate.
         found.record(id: item.identifier, name: name, family: family, rssi: RSSI.intValue)
+        if automaticReconnect, scanRequested, item.identifier == selectedID,
+           reconnectPolicy.finishScan(id: item.identifier, family: selectedFamily) {
+            onLog?("已重新发现已选择的 \(selectedName)，准备建立新的蓝牙连接")
+        }
         let now=ProcessInfo.processInfo.systemUptime
         if let broadcast=BMSXiaohaAdvertisement.sample(name:advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? "", deviceID:item.identifier,
             selectedID:selectedID, family:selectedFamily, acceptingUpdates:automaticReconnect, uptime:now) {
@@ -306,7 +349,7 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     func centralManager(_ central:CBCentralManager,didFailToConnect item:CBPeripheral,error:Error?) {disconnected(item,"BMS 连接失败")}
     func centralManager(_ central:CBCentralManager,didDisconnectPeripheral item:CBPeripheral,error:Error?) {disconnected(item,"BMS 已断开")}
     private func disconnected(_ item:CBPeripheral,_ reason:String) {
-        if disconnecting.remove(item.identifier) != nil {if enabled,peripheral==nil{scheduleReconnect()};return}
+        if disconnecting.removeValue(forKey: item.identifier) != nil {if enabled,peripheral==nil{scheduleReconnect()};return}
         guard item === peripheral else{return}
         clearConnection();guard enabled else{return};update(reason+"，等待重连", phase: .reconnecting);scheduleReconnect()
     }
@@ -427,12 +470,12 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         poll();onChange?()
     }
     private func poll() {
-        guard enabled,let item=peripheral,item.state == .connected,reader?.isNotifying==true,writer != nil,
+        guard enabled,let item=peripheral,item.state == .connected,reader?.isNotifying==true,let writer,
               sendQueue.isEmpty,!writePending else{return}
         let now=ProcessInfo.processInfo.systemUptime
         guard let frame=parser.nextRequest(now:now) else{return}
         guard parser.permitsRequest(frame) else{failConnection("已阻止非读取命令");return}
-        let type:CBCharacteristicWriteType=writer!.properties.contains(.write) ? .withResponse:.withoutResponse
+        let type: CBCharacteristicWriteType = writer.properties.contains(.write) ? .withResponse : .withoutResponse
         let maximum=item.maximumWriteValueLength(for:type)
         guard maximum>0 else{failConnection("BMS 写入长度不可用");return}
         sendQueue=stride(from:0,to:frame.count,by:maximum).map{frame.subdata(in:$0..<min($0+maximum,frame.count))}
@@ -440,7 +483,7 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     }
     private func pumpWrites() {
         guard enabled,let item=peripheral,item.state == .connected,let writer,!writePending else{return}
-        let type:CBCharacteristicWriteType=writer.properties.contains(.write) ? .withResponse:.withoutResponse
+        let type: CBCharacteristicWriteType = writer.properties.contains(.write) ? .withResponse : .withoutResponse
         while !sendQueue.isEmpty {
             if type == .withoutResponse && !item.canSendWriteWithoutResponse{return}
             let part=sendQueue.removeFirst();writePending=type == .withResponse
@@ -451,11 +494,19 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     private func failConnection(_ message:String, phase: BMSConnectionPhase = .reconnecting){clearConnection();update(message, phase: phase);scheduleReconnect()}
     private func clearConnection() {
         let previous=peripheral
+        if let previous, previous.identifier == selectedID, selectedFamily == .luxing {
+            reconnectPolicy.disconnected(id: previous.identifier, family: .luxing)
+            discovered.removeValue(forKey: previous.identifier)
+            onLog?("陆行连接已清理，下次重连先重新扫描已选设备")
+        }
         peripheral=nil;writer=nil;reader=nil;sample=nil;connectedAt=nil;channelAt=nil;lastValidAt=nil
         links=[];linkIndex = -1;remainingServices=0;writePending=false;sendQueue=[];access=nil
         parser=BMSReadOnlyProtocol(family:.ant)
         previous?.delegate=nil
-        if let previous,previous.state != .disconnected{disconnecting.insert(previous.identifier);central?.cancelPeripheralConnection(previous)}
+        if let previous,previous.state != .disconnected {
+            disconnecting[previous.identifier] = ProcessInfo.processInfo.systemUptime
+            central?.cancelPeripheralConnection(previous)
+        }
     }
     private func scheduleReconnect(){
         guard enabled,automaticReconnect,selectedID != nil,reconnectWork==nil,central?.state == .poweredOn else{return}

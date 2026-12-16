@@ -28,6 +28,7 @@ final class ShouquConnection: @unchecked Sendable {
     private var negotiatedSize: (width: Int, height: Int)?
     private var polls = 0, sent = 0
     private var ping: DispatchSourceTimer?
+    private var controlRecovery: UUID?
 
     init(local: String, target: String, videoSize: (width: Int, height: Int)? = nil, jpeg5: Bool = false, pushVideo: Bool = false, ports: ShouquPorts = ShouquPorts(),
          identityProvider: @escaping () throws -> TailingIdentity = TailingIdentity.load,
@@ -135,9 +136,11 @@ final class ShouquConnection: @unchecked Sendable {
                             release(socket)
                             return
                         }
-                        condition.lock(); let critical = port != ports.control || session === socket; condition.unlock()
-                        if critical { fail(TailingError.channel("首驱 TCP\(port)", error)) }
-                        else { log("首驱辅助控制连接结束：\(error.localizedDescription)；等待其他控制连接") }
+                        if port == ports.control {
+                            handleControlDisconnect(socket, error: error)
+                        } else {
+                            fail(TailingError.channel("首驱 TCP\(port)", error))
+                        }
                     }
                     release(socket)
                 }
@@ -240,7 +243,12 @@ final class ShouquConnection: @unchecked Sendable {
                 try send(socket, 0x20001, seq:request.identifier)
                 condition.lock()
                 let duplicate = session != nil
-                if !duplicate { session = socket; lastFrame = nil; lastJPEGWrite = nil; pending = nil; condition.broadcast() }
+                if !duplicate {
+                    session = socket
+                    if controlRecovery == nil { lastFrame = nil; lastJPEGWrite = nil; pending = nil }
+                    controlRecovery = nil
+                    condition.broadcast()
+                }
                 condition.unlock()
                 if !duplicate { initializeSession(socket) }
             case 0x80000010, 0x70000001: break
@@ -259,18 +267,64 @@ final class ShouquConnection: @unchecked Sendable {
             scheduler.asyncAfter(deadline:.now()+delay) { [self] in
                 condition.lock(); let active = !closed && session === socket; condition.unlock()
                 guard active else { return }
-                do { try send(socket,cmd,body) } catch { fail(error) }
+                do { try send(socket,cmd,body) } catch { handleControlDisconnect(socket, error: error) }
             }
         }
         let timer = DispatchSource.makeTimerSource(queue:scheduler)
         timer.schedule(deadline:.now()+1,repeating:1)
         timer.setEventHandler { [weak self] in
             guard let self else { return }
-            do { try self.send(socket,0x70000000) } catch { self.fail(error) }
+            do { try self.send(socket,0x70000000) } catch { self.handleControlDisconnect(socket, error: error) }
         }
         condition.lock()
-        if closed { condition.unlock(); timer.cancel(); timer.resume(); return }
+        guard !closed, session === socket else {
+            condition.unlock()
+            timer.cancel(); timer.resume()
+            return
+        }
         ping = timer; timer.resume(); condition.unlock()
+    }
+
+    private func handleControlDisconnect(_ socket: TailingSocket, error cause: Error) {
+        condition.lock()
+        guard !closed, error == nil, session === socket else {
+            condition.unlock()
+            return
+        }
+        guard !pushVideo, viewReady, configReady, imageSocket != nil, sent > 0 else {
+            error = TailingError.channel("首驱 TCP\(ports.control)", cause)
+            condition.broadcast()
+            condition.unlock()
+            return
+        }
+        let recovery = UUID()
+        let timer = ping
+        session = nil
+        ping = nil
+        controlRecovery = recovery
+        condition.broadcast()
+        condition.unlock()
+        timer?.cancel()
+        socket.close()
+        log("首驱控制连接断开，保留图像通道并等待仪表回连：\(cause.localizedDescription)")
+        probeControlRecovery(recovery, remaining: 3)
+    }
+
+    private func probeControlRecovery(_ recovery: UUID, remaining: Int) {
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self else { return }
+            self.condition.lock()
+            let waiting = !self.closed && self.error == nil && self.controlRecovery == recovery
+            self.condition.unlock()
+            guard waiting else { return }
+            guard remaining > 0 else {
+                self.log("首驱控制连接未恢复，图像通道继续响应仪表轮询")
+                return
+            }
+            do { try self.probeHandshake() }
+            catch { self.log("首驱控制重探失败：\(error.localizedDescription)") }
+            self.probeControlRecovery(recovery, remaining: remaining - 1)
+        }
     }
     private func view(_ socket: TailingSocket) throws {
         var accepted = false
@@ -383,7 +437,7 @@ final class ShouquConnection: @unchecked Sendable {
             condition.lock()
             let now = ProcessInfo.processInfo.systemUptime
             var frame: Data?
-            if imageSocket === socket && viewReady && configReady && session != nil {
+            if imageSocket === socket && viewReady && configReady && (session != nil || controlRecovery != nil) {
                 frame = pending
                 if frame == nil, videoSize == nil, let lastJPEGWrite, now - lastJPEGWrite >= 1 {
                     frame = lastFrame

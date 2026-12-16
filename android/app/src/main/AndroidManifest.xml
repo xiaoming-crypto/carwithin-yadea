@@ -6,6 +6,7 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
@@ -19,12 +20,15 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-feature android:name="android.hardware.wifi.direct" android:required="false" />
     <queries>
+        <package android:name="com.autonavi.minimap" />
         <package android:name="com.oplus.ocar" />
         <package android:name="com.baidu.carlife.oppo" />
         <package android:name="com.miui.carlink" />
         <package android:name="com.vivo.carlauncher" />
         <package android:name="com.baidu.carlife.vivo" />
         <package android:name="com.baidu.carlife" />
+        <package android:name="com.baidu.carlife.honor" />
+        <package android:name="com.hihonor.auto" />
     </queries>
 
     <application
@@ -52,6 +56,12 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-initiated local CarLife video reception and Wi-Fi Direct instrument projection" />
         </service>
+        <activity
+            android:name=".CarLifeShortcutActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
         <activity
             android:name=".MainActivity"
             android:supportsPictureInPicture="true"

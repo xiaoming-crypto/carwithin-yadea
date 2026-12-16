@@ -11,15 +11,18 @@ private final class Box<T>: @unchecked Sendable {
     func set(_ value: T) { lock.lock(); self.value = value; lock.unlock() }
 }
 enum PxcConnection {
-    enum Variant { case standard, ns150la, ns125la, ns150gx25, yilianTravel, qj600RS, ufr150vvl }
+    enum Variant { case standard, standardHeartbeat, storr500, ns150la, ns125la, ns150gx25, yilianTravel, qj600RS, ufr150vvl, easyConnLegacy, zontes150D, cfmoto800MTX, voge250RR, nwt150Pro2025 }
 }
 struct CfmotoProfile {
     let width: Int; let height: Int; let fps: Int; let bitrate: Int; let label: String
     var discoversEasyConn = false
     var pxcVariant: PxcConnection.Variant = .standard
+    var acknowledgesChannelAuth = false
     var acknowledgesInstrumentLog = false
     var requiresFreshVideoAfterCodecFailure = false
     var packageOverride: String? = nil
+    var usesAdvancedEasyConnProfile = false
+    var overridesLegacyCaptureSize = false
 }
 struct ConfigurationError: Error { let message: String; init(_ message: String) { self.message = message } }
 final class ThinkerRideBLE {
@@ -29,11 +32,13 @@ final class ThinkerRideBLE {
 }
 @main struct MotorcycleProtocolTests {
     static func main() throws {
+        let motoplay: [MotorcycleProfile] = [.cfmoto450MT, .cfmoto450NK, .cfmoto675NK, .cfmoto800NKAdvanced]
         let profilesByTransport: [(MotorcycleProfile.Transport, Set<MotorcycleProfile>)] = [
-            (.easyConn, [.cfmoto700MT, .cfmoto800MT, .cfmoto675SRR, .benelliTRK, .vogeDS800X,
+            (.easyConn, [.cfmoto700MT, .cfmoto800MT, .cfmoto800MTX, .cfmoto675SRR, .benelliTRK, .vogeDS800X,
                          .zontes368E, .zontes368G, .zontes703RR, .qjSRT550, .ns150la, .sundiroNS125LA,
-                         .ns150gx25, .wuyangNWG150, .zongshenRT150E, .ufr150vvl, .qjSaisai600RS, .cfmoto500SR, .vogeSR150C,
-                         .kove800XEasyConn, .kove450RRHighPerf]),
+                         .ns150gx25, .wuyangNWG150, .nwt150Pro2025, .zongshenRT150E, .ufr150vvl, .qjSaisai600RS, .cfmoto500SR, .vogeSR150C, .voge250RR,
+                         .kove800XEasyConn, .kove450RRHighPerf, .benelli552X2024, .benelli552X2024Test2, .benelli552X2025, .benelli552X2026, .zontes150D,
+                         .cfmoto450MT, .cfmoto450NK, .cfmoto675NK, .cfmoto800NKAdvanced, .wuyangNWF150, .storr500, .vogeDS625X]),
             (.yunmo, [.kove625X, .moriniXCape1200]),
             (.thinkerRide, [.kove450Rally, .kove800X, .kove450R]),
             (.shouqu, [.shouqu, .shouqu5, .shouqu62, .shouqu5JPEG]),
@@ -48,9 +53,67 @@ final class ThinkerRideBLE {
             try expect(Set(MotorcycleProfile.allCases.filter { $0.transport == transport }) == expected, "\(transport) profile mapping")
         }
         try expect(MotorcycleProfile.yadea5.menuTitle == MotorcycleProfile.yadea5.title, "verified Yadea 5-inch omits experimental suffix")
+        let benelli = [MotorcycleProfile.benelli552X2024, .benelli552X2024Test2, .benelli552X2025, .benelli552X2026]
+        try expect(Set(benelli.map(\.rawValue)).count == 4, "552X years have independent persistence keys")
+        let trk = MotorcycleProfile.benelliTRK.pxcProfile
+        try expect(MotorcycleProfile.allCases.filter { $0.pxcProfile.overridesLegacyCaptureSize } == [.benelli552X2025], "only 2025 overrides negotiated capture size")
+        let generic552 = MotorcycleProfile.benelli552X2024.pxcProfile
+        try expect(generic552.width == 800 && generic552.height == 480 && generic552.bitrate == trk.bitrate && generic552.pxcVariant == .standard,
+                   "generic 2024 preset retains native TRK transport")
+        for profile in benelli.dropFirst() {
+            let legacy = profile.pxcProfile
+            let correctsCaptureSize = profile == .benelli552X2025
+            let expectedHeight = correctsCaptureSize ? 368 : 480
+            try expect(legacy.width == 800 && legacy.height == expectedHeight && legacy.fps == 30 && legacy.bitrate == 6_000_000
+                       && legacy.overridesLegacyCaptureSize == correctsCaptureSize,
+                       "552X legacy defaults match the contributor's working encoder")
+            try expect(legacy.pxcVariant == .easyConnLegacy && legacy.discoversEasyConn && legacy.label == profile.title,
+                       "552X legacy transport and per-year label")
+            try expect(profile.defaultAddress == "192.168.0.1", "552X default dashboard address")
+        }
+        try expect(benelli.allSatisfy(\.isExperimental), "new upstream integration requires vehicle retesting")
+        try expect(MotorcycleProfile.allCases.filter { $0.pxcProfile.pxcVariant == .easyConnLegacy } == Array(benelli.dropFirst()) + motoplay,
+                   "OpenCfMoto engine remains limited to explicit 552X and MotoPlay presets")
+        try expect(motoplay.allSatisfy { $0.isExperimental && $0.defaultAddress.isEmpty && $0.autoStartPxcProfile == nil },
+                   "MotoPlay profiles are opt-in and require a verified vehicle hotspot")
+        try expect(MotorcycleProfile.allCases.filter { $0.pxcProfile.usesAdvancedEasyConnProfile } == [.cfmoto800NKAdvanced],
+                   "800NK Advanced selects the distinct CFDL26 profile")
+        let defaultsName = "carwithin-motoplay-test." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: defaultsName)!
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let mt450 = MotorcycleProfile.cfmoto450MT
+        mt450.rememberMotoplayCanvas(width: 1024, height: 576, ssid: "dash-a", defaults: defaults)
+        mt450.rememberMotoplayCanvas(width: 1023, height: 576, ssid: "dash-a", defaults: defaults)
+        try expect(mt450.motoplaySourceCanvas(ssid: "dash-a", defaults: defaults)?.width == 1024 &&
+                   mt450.motoplaySourceCanvas(ssid: "dash-b", defaults: defaults)?.width == 800 &&
+                   MotorcycleProfile.cfmoto800NKAdvanced.motoplaySourceCanvas(ssid: "dash-a", defaults: defaults)?.height == 712,
+                   "valid learned canvases stay isolated by model and dashboard network")
+        DisplayViewArea(left: 16).save(output: 67, instrument: "dash-a", defaults: defaults)
+        try expect(DisplayViewArea.load(output: 67, instrument: "dash-a", defaults: defaults).left == 16 &&
+                   DisplayViewArea.load(output: 67, instrument: "dash-b", defaults: defaults).top == 22 &&
+                   DisplayViewArea.load(output: 46, defaults: defaults).bottom == 30,
+                   "MotoPlay margins stay per dashboard and preserve the older Kove default")
+        DisplayViewArea.full.save(output: 67, instrument: "dash-b", defaults: defaults)
+        try expect(DisplayViewArea.load(output: 67, instrument: "dash-b", defaults: defaults).isFull,
+                   "800NK Advanced can opt out of its default top margin")
+        let mtx800 = MotorcycleProfile.cfmoto800MTX.pxcProfile
+        try expect(mtx800.width == 672 && mtx800.height == 1104 && mtx800.fps == 30 && mtx800.bitrate == 3_500_000
+                   && mtx800.discoversEasyConn && mtx800.pxcVariant == .cfmoto800MTX
+                   && !mtx800.acknowledgesInstrumentLog && mtx800.packageOverride == nil,
+                   "800MT-X uses 672x1104 (1.5x of 448x736) portrait PXC settings")
+        try expect(MotorcycleProfile.cfmoto800MTX.menuTitle.hasSuffix(CWL("（实验）")),
+                   "800MT-X remains marked experimental until verified on vehicle")
+        let nwt = MotorcycleProfile.nwt150Pro2025
+        try expect(nwt.isExperimental && nwt.defaultAddress.isEmpty && nwt.pxcProfile.discoversEasyConn
+                   && nwt.pxcProfile.width == 1024 && nwt.pxcProfile.height == 608
+                   && nwt.pxcProfile.pxcVariant == .nwt150Pro2025,
+                   "NWT150 requires its own experimental EasyConn preset")
         let nwg = MotorcycleProfile.wuyangNWG150.pxcProfile
         try expect(nwg.width == 1024 && nwg.height == 600 && nwg.pxcVariant == .ns150la && nwg.discoversEasyConn,
                    "NWG150 uses its instrument canvas and the handshake tested on the vehicle")
+        try expect(MotorcycleProfile.allCases.filter { $0.pxcProfile.acknowledgesChannelAuth }
+                   == [.ns150gx25, .wuyangNWG150, .wuyangNWF150],
+                   "only presets that require the channel authentication acknowledgement enable it")
         try expect(MotorcycleProfile.allCases.filter { $0.pxcProfile.acknowledgesInstrumentLog } == [.wuyangNWG150],
                    "NWG150-only acknowledgement is isolated from other presets")
         try expect(nwg.requiresFreshVideoAfterCodecFailure, "NWG150 resumes projection from a fresh frame")
@@ -60,11 +123,31 @@ final class ThinkerRideBLE {
         try expect(ns150gx.pxcVariant == .ns150gx25 && ns150gx.discoversEasyConn && ns150gx.width == 1600 && ns150gx.height == 700 && ns150gx.bitrate == 4_000_000,
                    "NS150GX 2025 uses its EasyConn variant and 2x 800x350 canvas")
         try expect(MotorcycleProfile.ns150gx25.menuTitle == MotorcycleProfile.ns150gx25.title, "verified NS150GX (2025) menu title omits experimental suffix")
+        let nwf = MotorcycleProfile.wuyangNWF150.pxcProfile
+        try expect(nwf.width == 600 && nwf.height == 726 && nwf.pxcVariant == .ns150gx25 && nwf.bitrate == 4_000_000, "NWF150 portrait")
+        let storr = MotorcycleProfile.storr500.pxcProfile
+        try expect(storr.width == 480 && storr.height == 624 && storr.pxcVariant == .storr500, "STORR500 aligned portrait")
+        try expect(MotorcycleProfile.vogeDS625X.pxcProfile.pxcVariant == .qj600RS, "DS625X clock response")
+        try expect(MotorcycleProfile.allCases.filter { $0.pxcProfile.pxcVariant == .standardHeartbeat } == [.zontes368G, .cfmoto500SR], "dual heartbeat isolated")
+        for model in [MotorcycleProfile.wuyangNWF150, .storr500, .vogeDS625X] {
+            try expect(model.isExperimental && !model.title.isEmpty, "new models are experimental")
+        }
         let rt150e = MotorcycleProfile.zongshenRT150E.pxcProfile
         try expect(rt150e.width == 480 && rt150e.height == 720 && rt150e.fps == 24 && rt150e.pxcVariant == .ns125la && rt150e.packageOverride == "net.easyconn.carman.easyride", "RT150E portrait PXC settings")
-        try expect(MotorcycleProfile.allCases.filter { $0.pxcProfile.packageOverride != nil } == [.zongshenRT150E, .ufr150vvl], "PXC package override limited to the designated profiles")
-        try expect(MotorcycleProfile.allCases.filter { $0.pxcProfile.pxcVariant != .standard } == [.ns150la, .sundiroNS125LA, .ns150gx25, .wuyangNWG150, .zongshenRT150E, .ufr150vvl, .qjSaisai600RS, .kove800XEasyConn],
+        try expect(MotorcycleProfile.allCases.filter { $0.pxcProfile.packageOverride != nil } == [.zongshenRT150E, .ufr150vvl, .zontes150D], "PXC package override limited to the designated profiles")
+        try expect(MotorcycleProfile.allCases.filter { $0.pxcProfile.pxcVariant != .standard } == [.cfmoto800MTX, .zontes368G, .ns150la, .sundiroNS125LA, .ns150gx25, .wuyangNWG150, .nwt150Pro2025, .zongshenRT150E, .ufr150vvl, .qjSaisai600RS, .cfmoto500SR, .kove800XEasyConn, .voge250RR, .benelli552X2024Test2, .benelli552X2025, .benelli552X2026, .zontes150D] + motoplay + [.wuyangNWF150, .storr500, .vogeDS625X],
                    "only known profiles use nonstandard PXC variants")
+        try expect(MotorcycleProfile.cfmoto700MT.autoStartPxcProfile != nil
+                   && MotorcycleProfile.benelli552X2025.autoStartPxcProfile == nil
+                   && MotorcycleProfile.kove450RR.autoStartPxcProfile == nil,
+                   "automatic start is only offered for supported EasyConn probes")
+        let voge = MotorcycleProfile.voge250RR
+        try expect(voge.transport == .easyConn && voge.pxcProfile.pxcVariant == .voge250RR
+                   && voge.width == 800 && voge.height == 480, "250RR uses its own PXC profile")
+        let package = "net.easyconn.carman.neutral"
+        let hex = package.utf8.map { String(format: "%02x", $0) }.joined()
+        try expect(EasyConnDiscovery.vogeTXTValue(Data(hex.utf8)) == package
+                   && EasyConnDiscovery.vogeTXTValue(Data("10930".utf8)) == "10930", "250RR mDNS TXT values")
         try expect(MotorcycleProfile.kove625X.transport == .yunmo && MotorcycleProfile.kove450Rally.transport == .thinkerRide, "KOVE transports isolated")
         try expect(MotorcycleProfile.kove625X.menuTitle == MotorcycleProfile.kove625X.title, "verified 625X menu title")
         try expect(MotorcycleProfile.kove450RRManIsland2.menuTitle == MotorcycleProfile.kove450RRManIsland2.title, "road-tested 450RR H.264 omits experimental suffix")

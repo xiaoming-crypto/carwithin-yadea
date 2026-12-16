@@ -97,6 +97,9 @@ public final class BMSReadOnlyProtocol {
                 if command == 63 { yyProbe += 1 }
                 else if command == 1 && !yyAddressTried { yyAddressTried = true; step = -1 }
                 else { yyLayout = 2; step = 0 }
+            } else {
+                // Resume with live telemetry even if an auxiliary block stops responding.
+                step = 0
             }
         case .luxing: step = (step + 1) % 4
         case .jbd: authFailed(command: command)

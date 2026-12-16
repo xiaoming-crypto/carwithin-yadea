@@ -919,7 +919,7 @@ final class EylinkOutput {
             let now = ProcessInfo.processInfo.systemUptime
             guard now - lastMemoryCheck >= 2 else { return }
             lastMemoryCheck = now
-            let footprint = Self.currentMemoryMB()
+            let footprint = ProjectionMemory.footprintMiB() ?? 0
             if now - lastStatsLog >= 5 {
                 lastStatsLog = now
                 let (skipped, sent, megabytes, writeErrors) = lock.withLock {
@@ -943,7 +943,7 @@ final class EylinkOutput {
                 lastPipelineRebuild = now
                 onLog("EYLink 内存偏高（\(footprint) MB），已重建编解码管线")
                 rebuildPipeline()
-                onLog("EYLink 内存重建后：\(Self.currentMemoryMB()) MB")
+                onLog("EYLink 内存重建后：\(ProjectionMemory.footprintMiB() ?? 0) MB")
             }
         }
 
@@ -1003,18 +1003,6 @@ final class EylinkOutput {
             lastKeyframe = -.infinity
             firstFrame = true
             lock.withLock { decoded = nil; encoded = nil; decodeError = nil; inFlight = 0 }
-        }
-
-        private static func currentMemoryMB() -> Int {
-            var info = task_vm_info_data_t()
-            var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
-            let result = withUnsafeMutablePointer(to: &info) { pointer -> kern_return_t in
-                pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { rebound -> kern_return_t in
-                    task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), rebound, &count)
-                }
-            }
-            guard result == KERN_SUCCESS else { return 0 }
-            return Int(info.phys_footprint / 1_048_576)
         }
 
         private enum EylinkPipelineError: LocalizedError {

@@ -29,7 +29,7 @@ public final class P2pController {
     private Target target;
     private Route route;
     private int generation, verification;
-    private boolean closed, connecting, awaitingGroup;
+    private boolean closed, connecting, awaitingGroup, requestedConnection;
     private final BroadcastReceiver receiver=new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
             String a=i.getAction();
@@ -92,6 +92,7 @@ public final class P2pController {
         if(!ready() || connecting)return;
         if(route!=null && route.target().equals(wanted))return;
         int gen=++generation;
+        requestedConnection=false;
         target=wanted;
         invalidate();
         connecting=true;
@@ -104,11 +105,8 @@ public final class P2pController {
             } else if(matchesGroup(group)) {
                 awaitingGroup=true;
                 verify(gen);
-            } else if(automatic) {
-                fail("已有其他 P2P 连接，请手动扫描并选择仪表");
             } else {
-                manager.removeGroup(channel,action("清理旧组",()->findTarget(
-                        gen, SystemClock.elapsedRealtime()+10000, true),gen));
+                fail("已有其他 P2P 连接，请先在系统中断开后再连接仪表");
             }
         });
         main.postDelayed(()->{
@@ -143,6 +141,7 @@ public final class P2pController {
         config.wps.setup=WpsInfo.PBC;
         config.groupOwnerIntent=0;
         updateStatus("正在连接 "+target.name()+"，请留意系统提示");
+        requestedConnection=true;
         manager.connect(channel,config,action("连接请求",()->{
             awaitingGroup=true;
             verify(gen);
@@ -162,6 +161,7 @@ public final class P2pController {
 
     private void fail(String message) {
         generation++;
+        requestedConnection=false;
         target=null;
         connecting=false;
         awaitingGroup=false;
@@ -227,11 +227,17 @@ public final class P2pController {
     }
     private void invalidate(){verification++;route=null;listener.route(null);}
     public void disconnect() {
+        final Target previous=requestedConnection ? target : null;
+        final boolean pending=connecting;
         fail("已断开 P2P");
-        if(ready()){
-            manager.cancelConnect(channel,null);
+        final int gen=generation;
+        if(previous!=null && ready()){
+            if(pending)manager.cancelConnect(channel,null);
             manager.requestGroupInfo(channel,group->{
-                if(target==null && group!=null)manager.removeGroup(channel,null);
+                if(!current(gen) || target!=null || group==null || group.isGroupOwner())return;
+                WifiP2pDevice owner=group.getOwner();
+                if(owner!=null && previous.matchesOwner(owner.deviceName,group.getNetworkName(),owner.deviceAddress))
+                    manager.removeGroup(channel,null);
             });
         }
     }

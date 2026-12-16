@@ -73,6 +73,7 @@ final class TailingConnection: @unchecked Sendable {
         if targetIP.isEmpty && isZeeho {
             log("极核正在自动查找仪表 IP，本机 Wi-Fi 地址 \(localIP)")
             let discovered = try TailingDiscovery.connect(localIP: localIP, port: ports.announcement,
+                preferBonjour: !qianjiang,
                 track: { [self] in try tracked($0) }, check: { [self] in try checkHealth() })
             targetIP = discovered.address
             discoveredSocket = discovered.socket
@@ -308,6 +309,7 @@ final class TailingConnection: @unchecked Sendable {
                 if isZeeho && name == "TL-DASH-V2" {
                     throw TailingError.protocolFailure(CWL("目标报告台铃 TL-DASH-V2，请检查仪表配置"))
                 }
+                if isZeeho && !qianjiang { recordCapabilities(object) }
                 if !isZeeho && name != "TL-DASH-V2" {
                     throw TailingError.protocolFailure(CWL("目标能力不是已支持的 TL-DASH-V2"))
                 }
@@ -369,6 +371,14 @@ final class TailingConnection: @unchecked Sendable {
                 startHeartbeat(socket)
             }
         }
+    }
+
+    /// 仪表在 0x10010 里可能带回 supportFunction 位图；记下来供设置页展示，也方便排查。
+    private func recordCapabilities(_ object: [String: Any]) {
+        guard let bits = object["supportFunction"] as? UInt32 else { return }
+        let summary = ZeehoCapabilities.summary(bits: bits)
+        UserDefaults.standard.set(summary, forKey: ZeehoCapabilities.defaultsKey)
+        log("极核仪表能力：supportFunction=" + summary)
     }
 
     private func replyControl(_ socket: TailingSocket, _ request: TailingProtocol.Control, payload: Data) throws {

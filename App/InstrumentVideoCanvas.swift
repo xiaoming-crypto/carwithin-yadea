@@ -35,6 +35,11 @@ final class InstrumentVideoCanvas {
     func reset() {
         bmsImage = nil
         bmsOverlay = nil
+        discardRenderCaches()
+    }
+
+    /// Keep the source overlay and layout so a still map can be recomposed.
+    func discardRenderCaches() {
         scaledOverlay = nil
         scaledOverlaySourceID = nil
         scaledOverlaySize = (0, 0)
@@ -64,6 +69,28 @@ final class InstrumentVideoCanvas {
             cachedBounds = bounds
         }
         return cachedJPEG
+    }
+
+    func boundedJPEG(_ image: CVPixelBuffer, in bounds: CGRect, refresh: Bool,
+                     byteLimit: Int, qualities: [CGFloat]) -> Data? {
+        if !refresh, let cachedJPEG, cachedBounds == bounds, cachedJPEG.count <= byteLimit {
+            return cachedJPEG
+        }
+        cachedJPEG = nil
+        cachedBounds = bounds
+        let context = ensureCompositor()
+        return autoreleasepool {
+            let canvas = fittedCanvas(image, in: bounds)
+            for quality in qualities {
+                if let data = context.jpegRepresentation(of: canvas, colorSpace: colorSpace,
+                    options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: quality]),
+                   !data.isEmpty, data.count <= byteLimit {
+                    cachedJPEG = data
+                    return data
+                }
+            }
+            return nil
+        }
     }
 
     private enum CanvasError: LocalizedError {

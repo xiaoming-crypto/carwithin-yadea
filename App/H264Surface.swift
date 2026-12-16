@@ -3,8 +3,7 @@ import AVFoundation
 
 /// Receives complete Annex-B access units; transport decryption/demux precedes this layer.
 final class H264Surface: UIView {
-    override class var layerClass: AnyClass { AVSampleBufferDisplayLayer.self }
-    private var display: AVSampleBufferDisplayLayer { layer as! AVSampleBufferDisplayLayer }
+    private var display = AVSampleBufferDisplayLayer()
     var pictureInPictureLayer: AVSampleBufferDisplayLayer { display }
     var isReadyForPictureInPicture: Bool {
         guard format != nil, !awaitingKeyframe, !rendererNeedsRecovery, window != nil, !isHidden, !bounds.isEmpty else { return false }
@@ -39,28 +38,64 @@ final class H264Surface: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .black
-        display.videoGravity = .resizeAspect
+        installDisplay()
         isUserInteractionEnabled = true
         isMultipleTouchEnabled = true
         addGestureRecognizer(touchOwnershipGestureRecognizer)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        display.frame = bounds
+        CATransaction.commit()
+    }
+
+    private func installDisplay() {
+        display.videoGravity = .resizeAspect
+        display.frame = bounds
+        layer.insertSublayer(display, at: 0)
         NotificationCenter.default.addObserver(self, selector: #selector(decodeFailed(_:)),
             name: .AVSampleBufferDisplayLayerFailedToDecode, object: display)
-        NotificationCenter.default.addObserver(self, selector: #selector(rendererFlushChanged),
+        NotificationCenter.default.addObserver(self, selector: #selector(rendererFlushChanged(_:)),
             name: .AVSampleBufferDisplayLayerRequiresFlushToResumeDecodingDidChange, object: display)
+    }
+
+    /// AVKit can leave its inline PiP indicator attached to the old source.
+    /// Replace that source after the controller has detached, then decode a fresh keyframe.
+    func replacePictureInPictureLayer() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        let previous = display
+        NotificationCenter.default.removeObserver(self, name: .AVSampleBufferDisplayLayerFailedToDecode, object: previous)
+        NotificationCenter.default.removeObserver(self, name: .AVSampleBufferDisplayLayerRequiresFlushToResumeDecodingDidChange, object: previous)
+        previous.stopRequestingMediaData()
+        previous.removeFromSuperlayer()
+        requesting = false
+        pending.removeAll()
+        pendingBytes = 0
+        hasEnqueuedFrame = false
+        awaitingKeyframe = format != nil
+        checkingDisplaySince = nil
+        lastRecovery = -.infinity
+        display = AVSampleBufferDisplayLayer()
+        installDisplay()
     }
 
     @objc private func decodeFailed(_ note: Notification) {
         DispatchQueue.main.async { [weak self] in
-            guard let self, !self.suspended, self.format != nil, self.rendererNeedsRecovery,
+            guard let self, note.object as? AVSampleBufferDisplayLayer === self.display,
+                  !self.suspended, self.format != nil, self.rendererNeedsRecovery,
                   ProcessInfo.processInfo.systemUptime - self.lastRecovery >= 0.5 else { return }
             let error = note.userInfo?[AVSampleBufferDisplayLayerFailedToDecodeNotificationErrorKey] as? NSError
             self.recover(reason: CWL("本机解码失败{1}", [String(describing: error.map { "（\($0.code)）" } ?? "")]))
         }
     }
 
-    @objc private func rendererFlushChanged() {
+    @objc private func rendererFlushChanged(_ note: Notification) {
         DispatchQueue.main.async { [weak self] in
-            guard let self, !self.suspended, self.format != nil, self.display.requiresFlushToResumeDecoding,
+            guard let self, note.object as? AVSampleBufferDisplayLayer === self.display,
+                  !self.suspended, self.format != nil, self.display.requiresFlushToResumeDecoding,
                   ProcessInfo.processInfo.systemUptime - self.lastRecovery >= 0.5 else { return }
             self.recover(reason: CWL("系统要求恢复视频解码"))
         }
@@ -204,7 +239,11 @@ final class H264Surface: UIView {
         // an arbitrary P-frame corrupts every dependent frame up to the next IDR.
         if !requesting {
             requesting = true
-            display.requestMediaDataWhenReady(on: .main) { [weak self] in self?.drain() }
+            let renderer = display
+            renderer.requestMediaDataWhenReady(on: .main) { [weak self, weak renderer] in
+                guard let self, let renderer, self.display === renderer else { return }
+                self.drain()
+            }
         }
     }
 

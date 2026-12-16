@@ -9,10 +9,14 @@ final class EasyConnDiscovery: NSObject, NetServiceBrowserDelegate, NetServiceDe
     private var result: Endpoint?
     private let completed = DispatchSemaphore(value: 0)
     private let expected: String?
-    init(expected: String?) { self.expected = expected }
-    static func find(expected: String?, timeout: Double = 4) -> Endpoint? {
+    private let decodesVogeTXT: Bool
+    init(expected: String?, decodesVogeTXT: Bool = false) {
+        self.expected = expected
+        self.decodesVogeTXT = decodesVogeTXT
+    }
+    static func find(expected: String?, timeout: Double = 4, decodesVogeTXT: Bool = false) -> Endpoint? {
         precondition(!Thread.isMainThread)
-        let search = EasyConnDiscovery(expected: expected)
+        let search = EasyConnDiscovery(expected: expected, decodesVogeTXT: decodesVogeTXT)
         DispatchQueue.main.async { search.browser.delegate = search; search.browser.searchForServices(ofType: "_EasyConn._tcp.", inDomain: "local.") }
         _ = search.completed.wait(timeout: .now() + timeout)
         var endpoint: Endpoint?
@@ -29,7 +33,21 @@ final class EasyConnDiscovery: NSObject, NetServiceBrowserDelegate, NetServiceDe
     func netServiceDidResolveAddress(_ sender: NetService) {
         guard result == nil, (1...65535).contains(sender.port) else { return }
         let txt = sender.txtRecordData().map(NetService.dictionary(fromTXTRecord:)) ?? [:]
-        guard let data = txt["packagename"], let package = String(data: data, encoding: .utf8), !package.isEmpty else { return }
+        let package: String
+        let port: UInt16
+        if decodesVogeTXT {
+            let fields = Dictionary(txt.map { ($0.key.lowercased(), Self.vogeTXTValue($0.value)) }, uniquingKeysWith: { first, _ in first })
+            let advertisedPackage = fields["packagename"] ?? ""
+            let name = sender.name.lowercased()
+            guard advertisedPackage.lowercased() == "net.easyconn.carman.neutral"
+                    || name.contains("voge") || name.contains("250rr") || name.contains("无极") else { return }
+            package = advertisedPackage
+            port = fields["port"].flatMap(UInt16.init).flatMap { $0 > 0 ? $0 : nil } ?? UInt16(sender.port)
+        } else {
+            guard let data = txt["packagename"], let value = String(data: data, encoding: .utf8), !value.isEmpty else { return }
+            package = value
+            port = UInt16(sender.port)
+        }
         for data in sender.addresses ?? [] {
             var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             let ip: String? = data.withUnsafeBytes { raw in
@@ -40,8 +58,23 @@ final class EasyConnDiscovery: NSObject, NetServiceBrowserDelegate, NetServiceDe
                 return String(cString: host)
             }
             guard let ip, !ip.hasPrefix("127."), expected == nil || expected == ip else { continue }
-            result = Endpoint(address: ip, port: UInt16(sender.port), package: package); completed.signal(); return
+            result = Endpoint(address: ip, port: port, package: package); completed.signal(); return
         }
+    }
+
+    static func vogeTXTValue(_ data: Data) -> String {
+        guard let raw = String(data: data, encoding: .utf8) else { return "" }
+        let bytes = Array(raw.utf8)
+        // Plain TCP port values are decimal. Do not reinterpret them as hex text.
+        if UInt16(raw) != nil, bytes.count <= 5 { return raw }
+        guard !bytes.isEmpty, bytes.count.isMultiple(of: 2) else { return raw }
+        var decoded = Data()
+        for index in stride(from: 0, to: bytes.count, by: 2) {
+            guard let value = UInt8(String(decoding: bytes[index..<(index + 2)], as: UTF8.self), radix: 16),
+                  (32...126).contains(value) else { return raw }
+            decoded.append(value)
+        }
+        return String(decoding: decoded, as: UTF8.self)
     }
 }
 

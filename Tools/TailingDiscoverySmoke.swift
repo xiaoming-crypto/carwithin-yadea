@@ -28,6 +28,17 @@ struct TailingDiscoverySmoke {
                                 ("1.2.3.4", "255.255.255.255")] {
             precondition(TailingDiscovery.candidates(localIP: address, netmask: mask, previousIP: nil).isEmpty)
         }
+        func dash(_ host: String, port: Int = 10930, name: String = "ZEEHO") -> ZeehoDiscoveredDash {
+            ZeehoDiscoveredDash(serviceName: name, host: host, port: port, md5HUID: nil, pxcVersion: nil, model: nil)
+        }
+        let expected = dash("10.0.0.4")
+        let found = TailingDiscovery.matchingDashes([expected, dash("10.0.0.1", port: 80),
+            dash("10.0.0.6"), dash("10.0.0.7"), dash("10.0.0.0"), dash("10.0.1.1"),
+            dash("bad"), dash("10.0.0.2", name: "Other")],
+            localIP: "10.0.0.6", mask: "255.255.255.248", port: 10930)
+        precondition(found == [expected])
+        precondition(ZeehoCapabilities(bits: 0x80000001).setBitIndexes == [0,31])
+        precondition(ZeehoCapabilities(bits: 0).setBitIndexes.isEmpty)
         print("PASS: discovery candidates, subnet boundaries, saved-address priority, deduplication, /29, /31, wide subnet and invalid inputs")
     }
 }

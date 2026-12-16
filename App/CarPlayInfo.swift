@@ -17,7 +17,10 @@ enum CarPlayInfo {
     private static let displayFeatureHighFidelityTouch = 0x08
     static let defaultWidthPhysicalMM = 200
 
-    static func features(audio: Bool) -> UInt64 { audio ? 0x615653aee2 : 0x615653aee2 & ~UInt64(0x10004540a00) }
+    static func features(audio: Bool) -> UInt64 {
+        // Keep the authentication capability advertised for both audio routes.
+        audio ? 0x615653aee2 : 0x615653aee2 & ~UInt64(0x10000540a00)
+    }
 
     /// 30–60 in steps of 5 (round half up), as the iPhone expects for maxFPS.
     static func sanitizedFPS(_ fps: Int) -> Int {

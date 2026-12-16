@@ -170,7 +170,11 @@ internal data class BmsState(
 )
 
 @SuppressLint("MissingPermission")
-internal class BmsBattery(private val context: Context, private val overlay: (BmsReading?) -> Unit) {
+internal class BmsBattery(
+    private val context: Context,
+    private val onAntDisconnected: () -> Unit,
+    private val overlay: (BmsReading?) -> Unit,
+) {
     private val main = Handler(Looper.getMainLooper())
     private val adapter get() = context.getSystemService(BluetoothManager::class.java)?.adapter
     private val mutable = MutableStateFlow(BmsState())
@@ -280,6 +284,16 @@ internal class BmsBattery(private val context: Context, private val overlay: (Bm
 
     fun connect(selection: BmsDevice) {
         if (state.value.devices.none { it.device.address == selection.device.address }) return
+        connectSelected(selection)
+    }
+
+    fun reconnectAnt(address: String, label: String) {
+        if (gatt != null || scan != null) return
+        val device = runCatching { adapter?.getRemoteDevice(address) }.getOrNull() ?: return
+        connectSelected(BmsDevice(device, label, ReadOnlyBms.ANT))
+    }
+
+    private fun connectSelected(selection: BmsDevice) {
         stopScan()
         disconnect("")
         protocol = selection.protocol
@@ -426,6 +440,7 @@ internal class BmsBattery(private val context: Context, private val overlay: (Bm
     }
 
     fun disconnect(message: String = "") {
+        val retryAnt = message.isNotEmpty() && protocol == ReadOnlyBms.ANT
         main.removeCallbacks(timeout)
         main.removeCallbacks(poll)
         val previous = gatt
@@ -441,6 +456,7 @@ internal class BmsBattery(private val context: Context, private val overlay: (Bm
         lastReading = 0
         jkVersion = 0
         mutable.value = mutable.value.copy(connected = null, address = null, reading = null, status = message)
+        if (retryAnt) onAntDisconnected()
     }
 
     private fun uuid(short: String) = UUID.fromString(if (short.length == 4) "0000$short-0000-1000-8000-00805f9b34fb" else short)

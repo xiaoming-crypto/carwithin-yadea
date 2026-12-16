@@ -67,10 +67,21 @@ private final class Locked<Value>: @unchecked Sendable {
 struct ZeehoBMSOutputSmoke {
     static let context = CIContext(options: [.useSoftwareRenderer: true])
     static func main() throws {
+        var pressure = AE6CachePressure()
+        for (time, mib) in [(10, 1300), (20, 900), (30, 1300), (40, nil), (50, 1320), (100, 1220)] {
+            precondition(!pressure.shouldTrim(footprintMiB: mib, now: Double(time)))
+        }
+        precondition(pressure.shouldTrim(footprintMiB: 1300, now: 110))
+        precondition(!pressure.shouldTrim(footprintMiB: 1300, now: 120))
+        precondition(!pressure.shouldTrim(footprintMiB: 1300, now: 200))
+        precondition(pressure.shouldTrim(footprintMiB: 1300, now: 210))
+        print("PASS: AE6 Pro cache pressure sampling, suspended timer and cooldown")
         try session(profile: .zeehoSEPlus, size: .init(width: 800, height: 480), preloaded: false)
         print("PASS: actual ZEEHO SE+ output switches relay to BMS transcode, updates/moves/clears static cards")
         try session(profile: .zeehoSEPlus, size: .init(width: 1600, height: 770), preloaded: true)
         print("PASS: ZEEHO SE+ applies a preloaded BMS card before the wide output session starts")
+        try session(profile: .zeehoAE4i, size: .init(width: 2048, height: 968), preloaded: true)
+        print("PASS: AE6 Pro path at 2048×968 recomposes the static map and BMS after cache release")
         try session(profile: .zeehoAE2, size: .init(width: 480, height: 800), preloaded: true)
         print("PASS: actual ZEEHO AE2 output composites and clears BMS at portrait negotiated dimensions")
     }
@@ -97,6 +108,8 @@ struct ZeehoBMSOutputSmoke {
         precondition(redUnits.contains { VideoCodec.h264.isRandomAccess($0) }, "First composed output must be independently decodable")
         if profile == .zeehoSEPlus { precondition(capture.didSwitch(), "BMS did not switch relay mode") }
         // No new source frame after this point: only the BMS image changes.
+        output.discardRenderCaches()
+        output.discardRenderCaches()
         config.position = .bottomLeft
         output.setBMSOverlay(try overlay(red: false), configuration: config)
         _ = try capture.frame { data in

@@ -148,6 +148,12 @@ enum NinebotSocketError: LocalizedError {
         return Self.isRoutingError(code)
     }
 
+    /// A broken socket must be reopened even if Wi-Fi still has the same IP.
+    var requiresRebind: Bool {
+        guard case .operation(_, let code) = self else { return false }
+        return code == EPIPE || Self.isRoutingError(code)
+    }
+
     var errorDescription: String? {
         switch self {
         case .invalidAddress(let address):

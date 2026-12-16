@@ -6,8 +6,9 @@ enum DeveloperSupport {
     static let alipay = URL(string: "https://qr.alipay.com/fkx16608y1puemmltuocze0")!
 
     static func groups(in directory: SupporterDirectory?) -> [(tier: Int, people: [SupporterDirectory.Supporter])] {
-        (1...5).reversed().compactMap { tier in
-            let people = (directory?.supporters ?? []).filter { $0.tier == tier }
+        guard let directory else { return [] }
+        return (1...6).reversed().compactMap { tier in
+            let people = directory.supporters.filter { directory.displayTier(for: $0) == tier }
             return people.isEmpty ? nil : (tier, people)
         }
     }
@@ -17,8 +18,9 @@ enum DeveloperSupport {
         stack.axis = .vertical
         stack.spacing = 14
         for group in groups {
-            let label = UILabel()
-            label.font = .preferredFont(forTextStyle: .body)
+            let ember = group.tier == 6
+            let label = ember ? EmberSupporterLabel() : UILabel()
+            label.font = .preferredFont(forTextStyle: ember ? .headline : .body)
             label.adjustsFontForContentSizeCategory = true
             label.textColor = color(for: group.tier)
             label.numberOfLines = 0
@@ -27,11 +29,16 @@ enum DeveloperSupport {
             let names = group.people.map { $0.name.map(String.init).joined(separator: "\u{2060}") }
             let paragraph = NSMutableParagraphStyle()
             paragraph.lineSpacing = 8
-            label.attributedText = NSAttributedString(string: names.joined(separator: "    "), attributes: [
-                .font: UIFont.preferredFont(forTextStyle: .body),
+            var attributes: [NSAttributedString.Key: Any] = [
+                .font: UIFont.preferredFont(forTextStyle: ember ? .headline : .body),
                 .foregroundColor: color(for: group.tier),
                 .paragraphStyle: paragraph
-            ])
+            ]
+            if ember {
+                attributes[.strokeColor] = UIColor(red: 1, green: 0.65, blue: 0.23, alpha: 1)
+                attributes[.strokeWidth] = -3
+            }
+            label.attributedText = NSAttributedString(string: names.joined(separator: "    "), attributes: attributes)
             label.accessibilityLabel = group.people.map(\.name).joined(separator: "，")
             stack.addArrangedSubview(label)
         }
@@ -68,12 +75,84 @@ enum DeveloperSupport {
 
     static func color(for tier: Int) -> UIColor {
         switch tier {
+        case 6: return UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 1, green: 0.35, blue: 0.23, alpha: 1) : UIColor(red: 0.67, green: 0.13, blue: 0.08, alpha: 1) }
         case 5: return UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.94, green: 0.76, blue: 0.36, alpha: 1) : UIColor(red: 0.48, green: 0.32, blue: 0.04, alpha: 1) }
         case 4: return UIColor { $0.userInterfaceStyle == .dark ? .systemPurple : UIColor(red: 0.49, green: 0.23, blue: 0.68, alpha: 1) }
         case 3: return .systemBlue
         case 2: return UIColor { $0.userInterfaceStyle == .dark ? .systemGreen : UIColor(red: 0.12, green: 0.43, blue: 0.23, alpha: 1) }
         default: return .label
         }
+    }
+}
+
+private final class EmberSupporterLabel: UILabel {
+    private let highlight = CAGradientLayer()
+    private let textMask = UILabel()
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let attributedText, !attributedText.string.isEmpty else { return }
+        let maskText = NSMutableAttributedString(attributedString: attributedText)
+        let range = NSRange(location: 0, length: maskText.length)
+        maskText.removeAttribute(.strokeWidth, range: range)
+        maskText.addAttribute(.foregroundColor, value: UIColor.white, range: range)
+        textMask.attributedText = maskText
+        textMask.numberOfLines = numberOfLines
+        textMask.lineBreakMode = lineBreakMode
+        textMask.frame = bounds
+        highlight.frame = bounds
+        if highlight.superlayer == nil {
+            highlight.mask = textMask.layer
+            layer.addSublayer(highlight)
+        }
+        let dark = traitCollection.userInterfaceStyle == .dark
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        highlight.startPoint = CGPoint(x: 0, y: 0.25)
+        highlight.endPoint = CGPoint(x: 1, y: 0.75)
+        highlight.locations = [0, 0.22, 0.53, 0.78, 1]
+        highlight.colors = [
+            UIColor(red: 0.82, green: 0.14, blue: 0.10, alpha: 1).cgColor,
+            UIColor(red: 1, green: dark ? 0.62 : 0.37, blue: 0.10, alpha: 1).cgColor,
+            UIColor(red: 0.91, green: 0.24, blue: 0.11, alpha: 1).cgColor,
+            UIColor(red: 1, green: dark ? 0.52 : 0.32, blue: 0.08, alpha: 1).cgColor,
+            DeveloperSupport.color(for: 6).resolvedColor(with: traitCollection).cgColor
+        ]
+        layer.shadowColor = UIColor(red: 1, green: 0.32, blue: 0.08, alpha: 1).cgColor
+        layer.shadowOffset = .zero
+        CATransaction.commit()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        if window != nil {
+            NotificationCenter.default.addObserver(self, selector: #selector(updateGlow), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        }
+        updateGlow()
+    }
+
+    @objc private func updateGlow() {
+        layer.removeAnimation(forKey: "supporterGlow")
+        layer.shadowOpacity = 0.34
+        layer.shadowRadius = 4
+        guard window != nil, !UIAccessibility.isReduceMotionEnabled else { return }
+        let duration: CFTimeInterval = 2.8
+        let opacity = CABasicAnimation(keyPath: "shadowOpacity")
+        opacity.duration = duration
+        opacity.fromValue = 0.25
+        opacity.toValue = 0.70
+        let radius = CABasicAnimation(keyPath: "shadowRadius")
+        radius.duration = duration
+        radius.fromValue = 3
+        radius.toValue = 6
+        let pulse = CAAnimationGroup()
+        pulse.animations = [opacity, radius]
+        pulse.duration = duration
+        pulse.autoreverses = true
+        pulse.repeatCount = .infinity
+        pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer.add(pulse, forKey: "supporterGlow")
     }
 }
 

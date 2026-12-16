@@ -174,6 +174,19 @@ final class MultibrandBMSTests: XCTestCase {
         XCTAssertEqual(status.mosTemperature,23)
         XCTAssertEqual(status.temperatures.compactMap{$0},[22,21])
     }
+    func testYanYangMissingAuxiliaryResponseStillRefreshesSummary() throws {
+        let session = BMSReadOnlyProtocol(family: .yanyang)
+        _ = session.nextRequest(now: 0)
+        _ = session.append(fixture("YY_PROFILE"), now: 0.1)
+        for cycle in 0..<4 {
+            let now = 1 + Double(cycle) * 4
+            XCTAssertEqual(session.nextRequest(now: now), bytes("01030001004F55FE"))
+            let reading = try XCTUnwrap(session.append(fixture("YY_REAL_SUMMARY"), now: now + 0.1).last)
+            XCTAssertEqual(reading.voltage, 49.506, accuracy: 0.001)
+            XCTAssertFalse(reading.available.contains("charge"))
+            XCTAssertEqual(session.nextRequest(now: now + 1), bytes("01030050005045E7"))
+        }
+    }
     func testYanYangLegacyASyntheticDoesNotInventSOCOrCurrentDirection() throws {
         let p=BMSReadOnlyProtocol(family:.yanyang);_ = p.nextRequest(now:0)
         _ = p.append(modbus([UInt8](repeating:0,count:8)),now:0.1)

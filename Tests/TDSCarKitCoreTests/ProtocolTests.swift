@@ -53,6 +53,145 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(try AnnexB.lengthPrefixed(units), Data([0, 0, 0, 2, 0x67, 2, 0, 0, 0, 2, 0x68, 3]))
         XCTAssertThrowsError(try AnnexB.units(in: Data([0, 0, 1])))
     }
+    func testAnnexBRangesAvoidPerUnitCopies() throws {
+        let frame = Data([0, 0, 0, 1, 0x67, 2, 0, 0, 1, 0x68, 3])
+        let ranges = try AnnexB.unitRanges(in: frame)
+        XCTAssertEqual(ranges, [4..<6, 9..<11])
+        XCTAssertEqual(ranges.map { frame[$0] }, [Data([0x67, 2]), Data([0x68, 3])])
+        XCTAssertEqual(try AnnexB.lengthPrefixed(ranges, in: frame),
+                       Data([0, 0, 0, 2, 0x67, 2, 0, 0, 0, 2, 0x68, 3]))
+        XCTAssertEqual(try AnnexB.annexB(ranges, in: frame),
+                       Data([0, 0, 0, 1, 0x67, 2, 0, 0, 0, 1, 0x68, 3]))
+        XCTAssertThrowsError(try AnnexB.lengthPrefixed([6..<6], in: frame))
+    }
+    func testAnnexBRejectsOutOfBoundsRanges() throws {
+        let data = Data([0, 0, 0, 1, 0x41, 1])
+        XCTAssertThrowsError(try AnnexB.unit(0..<99, in: data))
+        XCTAssertThrowsError(try AnnexB.unit(6..<6, in: data))
+        XCTAssertThrowsError(try AnnexB.lengthPrefixed([0..<99], in: data))
+        XCTAssertThrowsError(try AnnexB.annexB([0..<99], in: data))
+        let slice = data[2...]
+        let firstTwo = slice.startIndex..<slice.index(slice.startIndex, offsetBy: 2)
+        XCTAssertEqual(try AnnexB.unit(firstTwo, in: slice), Data([0, 1]))
+        XCTAssertThrowsError(try AnnexB.unit(slice.endIndex..<(slice.endIndex + 1), in: slice))
+    }
+    func testAnnexBRejectsOversizedUnitRange() {
+        let data = Data(repeating: 0, count: 8 * 1024 * 1024 + 1)
+        let full = data.startIndex..<data.endIndex
+        XCTAssertThrowsError(try AnnexB.unit(full, in: data))
+        XCTAssertThrowsError(try AnnexB.lengthPrefixed([full], in: data))
+        XCTAssertThrowsError(try AnnexB.annexB([full], in: data))
+    }
+    func testWebSocketFrameHeaderLengthBoundaries() {
+        XCTAssertEqual(WebSocketFraming.header(opcode: 2, payloadLength: 0), Data([0x82, 0x00]))
+        XCTAssertEqual(WebSocketFraming.header(opcode: 2, payloadLength: 125), Data([0x82, 0x7D]))
+        XCTAssertEqual(WebSocketFraming.header(opcode: 2, payloadLength: 126), Data([0x82, 0x7E, 0x00, 0x7E]))
+        XCTAssertEqual(WebSocketFraming.header(opcode: 2, payloadLength: 65_535), Data([0x82, 0x7E, 0xFF, 0xFF]))
+        XCTAssertEqual(WebSocketFraming.header(opcode: 2, payloadLength: 65_536),
+                       Data([0x82, 0x7F, 0, 0, 0, 0, 0, 0x01, 0x00, 0x00]))
+        for length in [0, 1, 125, 126, 127, 65_534, 65_535, 65_536, 1_000_000] {
+            XCTAssertEqual(WebSocketFraming.header(opcode: 2, payloadLength: length).count,
+                           WebSocketFraming.headerSize(for: length))
+        }
+    }
+    func testWebSocketFrameHeaderMatchesLegacyEncoding() {
+        func legacy(opcode: UInt8, payloadLength: Int) -> Data {
+            var frame = Data([0x80 | opcode])
+            if payloadLength < 126 { frame.append(UInt8(payloadLength)) }
+            else if payloadLength <= 65_535 {
+                frame.append(126)
+                frame.append(UInt8(truncatingIfNeeded: payloadLength >> 8))
+                frame.append(UInt8(truncatingIfNeeded: payloadLength))
+            } else {
+                frame.append(127)
+                for shift in stride(from: 56, through: 0, by: -8) {
+                    frame.append(UInt8(truncatingIfNeeded: UInt64(payloadLength) >> shift))
+                }
+            }
+            return frame
+        }
+        for length in Array(0..<200) + [65_000, 65_534, 65_535, 65_536, 65_537, 1_000_000] {
+            XCTAssertEqual(WebSocketFraming.header(opcode: 2, payloadLength: length),
+                           legacy(opcode: 2, payloadLength: length))
+        }
+    }
+    func testAnnexBConversionBenchmark() throws {
+        guard ProcessInfo.processInfo.environment["CARWITHIN_BENCHMARK"] == "1" else {
+            throw XCTSkip("set CARWITHIN_BENCHMARK=1 to run the benchmark")
+        }
+        var frame = Data()
+        for index in 0..<120 {
+            frame.append(contentsOf: [0, 0, 0, 1])
+            frame.append(UInt8(index % 2 == 0 ? 0x65 : 0x41))
+            frame.append(Data(repeating: 0x5a, count: 16 * 1024))
+        }
+        // Previous implementation: full copy to [UInt8], one Data per NAL, two output copies.
+        func legacy() throws -> (Data, Data) {
+            let bytes = [UInt8](frame)
+            var starts: [(Int, Int)] = []
+            var i = 0
+            while i + 2 < bytes.count {
+                if bytes[i] == 0, bytes[i + 1] == 0 {
+                    if bytes[i + 2] == 1 { starts.append((i, 3)); i += 3; continue }
+                    if i + 3 < bytes.count, bytes[i + 2] == 0, bytes[i + 3] == 1 { starts.append((i, 4)); i += 4; continue }
+                }
+                i += 1
+            }
+            guard let first = starts.first, bytes.prefix(first.0).allSatisfy({ $0 == 0 }) else {
+                throw ProtocolError.malformed("start code")
+            }
+            var units: [Data] = []
+            for (index, entry) in starts.enumerated() {
+                let begin = entry.0 + entry.1
+                let end = index + 1 < starts.count ? starts[index + 1].0 : bytes.count
+                units.append(Data(bytes[begin..<end]))
+            }
+            var sample = Data()
+            for unit in units { sample.putBE32(UInt32(unit.count)); sample.append(unit) }
+            let normalized = units.reduce(into: Data()) { $0.append(contentsOf: [0, 0, 0, 1]); $0.append($1) }
+            return (sample, normalized)
+        }
+        // Current implementation: scan ranges, then two preallocated output buffers.
+        func modern() throws -> (Data, Data) {
+            let ranges = try AnnexB.unitRanges(in: frame)
+            let sample = try AnnexB.lengthPrefixed(ranges, in: frame)
+            let normalized = try AnnexB.annexB(ranges, in: frame)
+            return (sample, normalized)
+        }
+
+        let expected = try legacy()
+        func median(_ convert: () throws -> (Data, Data)) throws -> Double {
+            var samples = [Double]()
+            for _ in 0..<11 {
+                let start = DispatchTime.now().uptimeNanoseconds
+                let actual = try convert()
+                samples.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6)
+                XCTAssertEqual(actual.0, expected.0)
+                XCTAssertEqual(actual.1, expected.1)
+            }
+            return samples.sorted()[samples.count / 2]
+        }
+        let old = try median(legacy), new = try median(modern)
+        print("Annex B median (ms): legacy=\(old) ranges=\(new)")
+    }
+    func testAnnexBRangesFollowSliceIndices() throws {
+        let padded = Data([0xff]) + Data([0, 0, 1, 0x41, 1, 0, 0, 0, 1, 0x42, 2])
+        let slice = padded[1...]
+        let ranges = try AnnexB.unitRanges(in: slice)
+        XCTAssertEqual(ranges.map { slice[$0] }, [Data([0x41, 1]), Data([0x42, 2])])
+        XCTAssertEqual(try AnnexB.annexB(ranges, in: slice),
+                       Data([0, 0, 0, 1, 0x41, 1, 0, 0, 0, 1, 0x42, 2]))
+    }
+    func testVideoCodecClassifiesFirstByte() {
+        XCTAssertEqual(VideoCodec.h264.nalType(firstByte: 0x65), 5)
+        XCTAssertTrue(VideoCodec.h264.isRandomAccess(firstByte: 0x65))
+        XCTAssertFalse(VideoCodec.h264.isRandomAccess(firstByte: 0x41))
+        XCTAssertNotNil(VideoCodec.h264.parameterSet(firstByte: 0x67))
+        XCTAssertNil(VideoCodec.h264.parameterSet(firstByte: 0x41))
+        XCTAssertEqual(VideoCodec.h265.nalType(firstByte: 0x40), 32)
+        XCTAssertNotNil(VideoCodec.h265.parameterSet(firstByte: 0x40))
+        XCTAssertTrue(VideoCodec.h265.isRandomAccess(firstByte: 0x26))
+    }
     func testLocalIdentityMatchesCertificateAndSigns() throws {
         let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(".local/Identity")
         guard FileManager.default.fileExists(atPath: folder.appendingPathComponent("private.x963").path) else {

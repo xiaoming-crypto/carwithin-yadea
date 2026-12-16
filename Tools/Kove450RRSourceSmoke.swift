@@ -277,5 +277,44 @@ private final class PictureProbe {
         try expect(queue.sync { changes.count == index && session.videoSourceID == nil && !session.videoSourceActive },
                    "legacy output entered the 450RR video lifecycle")
         print("PASS legacy source: two decoded pictures across EOF on the original listener, no 450RR source callbacks")
+
+        // Ninebot keeps the original media listener, but setup bytes alone cannot open its picture.
+        queue.sync {
+            session.stop()
+            session = CarPlayMediaSession(queue: queue, secret: legacyKey, peerAddress: "127.0.0.1",
+                                          audioEnabled: false, hevc: false, tracksOpeningPicture: true)
+            probe = PictureProbe()
+            observe()
+        }
+        event.close()
+        event = try connect(initial())
+        eventCipher = eventReader(legacyKey)
+        var milestones = [CarPlayMediaSession.StartupMilestone]()
+        queue.sync { session.onStartupMilestone = { milestones.append($0) } }
+        let ninebotID: UInt64 = 10
+        let ninebot = try connect(setup(ninebotID))
+        defer { ninebot.close() }
+        try ninebot.write(frames.config)
+        try expectKeyRequest()
+        try expect(queue.sync { milestones == [.screenSetup, .videoTCP] }, "screen setup and video TCP must be distinct")
+        try ninebot.write(sealed(frames.first, secret: legacyKey, id: ninebotID, counter: 0))
+        try nextPicture(0)
+        do {
+            _ = try event.readExactly(1, timeout: 3.4)
+            throw Failure(message: "Ninebot requested another keyframe after receiving its first picture")
+        } catch TailingError.timeout {}
+        print("PASS Ninebot source: configuration alone triggers a keyframe request, a decoded IDR stops retries")
+
+        // A second session receives parameters only. Bound the requests even if it never sends an IDR.
+        let configOnly = try connect(setup(11))
+        defer { configOnly.close() }
+        try configOnly.write(frames.config)
+        try expectKeyRequest()
+        try expectKeyRequest()
+        do {
+            _ = try event.readExactly(1, timeout: 3.4)
+            throw Failure(message: "Opening picture recovery exceeded two attempts")
+        } catch TailingError.timeout {}
+        print("PASS tracked source: no picture after SETUP, retries limited to two encrypted requests")
     }
 }

@@ -15,6 +15,11 @@ final class ZeehoOutput {
         queue.async { current?.setBMSOverlay(image, configuration: configuration) }
     }
 
+    func discardRenderCaches() {
+        guard let session else { return }
+        queue.async { [weak session] in session?.discardRenderCaches() }
+    }
+
     deinit { stop() }
 
     func start(localAddress: String, targetAddress: String, profile: TailingDisplayProfile,
@@ -128,6 +133,11 @@ final class ZeehoOutput {
             self.onState = onState
             self.onLog = onLog
             self.requestKeyframe = requestKeyframe
+        }
+
+        func discardRenderCaches() {
+            guard active else { return }
+            canvas.discardRenderCaches()
         }
 
         // Output-queue only. Once compositing is needed, remain in transcode

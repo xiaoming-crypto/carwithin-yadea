@@ -28,6 +28,9 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     @Published private(set) var garage: NinebotVehicleSelection
     @Published private(set) var readyForButtonPress = false
     @Published private(set) var debugLogs: [String] = []
+    @Published var logsBluetoothFrames: Bool {
+        didSet { defaults.set(logsBluetoothFrames, forKey: Self.frameLoggingKey) }
+    }
     @Published private(set) var staleKeyVehicleID: UUID?
     @Published private(set) var staleKeyVehicleName: String?
 
@@ -59,6 +62,12 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     private static let writeID = CBUUID(string: "6E400002-B5A3-F393-E0A9-E50E24DCCA9E")
     private static let notifyID = CBUUID(string: "6E400003-B5A3-F393-E0A9-E50E24DCCA9E")
     private static let garageKey = "ninebot.vehicle.selection"
+    private static let frameLoggingKey = "ninebot.diagnostics.logFrames"
+    private static let logTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }()
 
     private var central: CBCentralManager!
     private let defaults: UserDefaults
@@ -113,6 +122,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
 
     init(defaults: UserDefaults = .standard, profileSuffix: String = "") {
         self.defaults = defaults
+        logsBluetoothFrames = defaults.bool(forKey: Self.frameLoggingKey)
         self.profileSuffix = profileSuffix
         profileGarageKey = Self.garageKey + profileSuffix
         keyStore = NinebotVehicleKeyStore(profileSuffix: profileSuffix)
@@ -130,9 +140,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     }
 
     private func logBLE(_ message: String) {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm:ss"
-        let line = "\(formatter.string(from: Date())) \(message)"
+        let line = "\(Self.logTimeFormatter.string(from: Date())) \(message)"
         debugLogs.append(line)
         if debugLogs.count > 80 { debugLogs.removeFirst(debugLogs.count - 80) }
         onLog?("九号 BLE：\(message)")
@@ -446,10 +454,12 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     }
 
     private func handle(_ frame: VehicleBLEFrame) {
-        let dataDetail = frame.command == 0x71 && !frame.payload.isEmpty
-            ? " data=" + frame.payload.map { String(format: "%02X", Int($0)) }.joined()
-            : ""
-        logBLE("RX src=0x\(String(format: "%02X", Int(frame.src))) dst=0x\(String(format: "%02X", Int(frame.dst))) cmd=0x\(String(format: "%02X", Int(frame.command))) idx=0x\(String(format: "%02X", Int(frame.index))) len=\(frame.payload.count)\(dataDetail) phase=\(phase.rawValue)")
+        if logsBluetoothFrames {
+            let dataDetail = frame.command == 0x71 && !frame.payload.isEmpty
+                ? " data=" + frame.payload.map { String(format: "%02X", Int($0)) }.joined()
+                : ""
+            logBLE("RX src=0x\(String(format: "%02X", Int(frame.src))) dst=0x\(String(format: "%02X", Int(frame.dst))) cmd=0x\(String(format: "%02X", Int(frame.command))) idx=0x\(String(format: "%02X", Int(frame.index))) len=\(frame.payload.count)\(dataDetail) phase=\(phase.rawValue)")
+        }
         guard frame.dst == 0x3e, !disconnecting else { return }
         if frame.src == 0x23, frame.command == 0x71 {
             if frame.index == 0xff, frame.payload == Data([0]), authenticated, purpose == .projection {
@@ -573,7 +583,9 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
         }
         let plain = try frame.encode()
         let wire = try crypto.encrypt(plain)
-        logBLE("TX dst=0x\(String(format: "%02X", Int(destination))) cmd=0x\(String(format: "%02X", Int(command))) idx=0x\(String(format: "%02X", Int(index))) payloadLen=\(payload.count) wireLen=\(wire.count) canWriteNR=\(peripheral.canSendWriteWithoutResponse)")
+        if logsBluetoothFrames {
+            logBLE("TX dst=0x\(String(format: "%02X", Int(destination))) cmd=0x\(String(format: "%02X", Int(command))) idx=0x\(String(format: "%02X", Int(index))) payloadLen=\(payload.count) wireLen=\(wire.count) canWriteNR=\(peripheral.canSendWriteWithoutResponse)")
+        }
         guard outgoing.count < 16, queuedBytes + wire.count <= 4096 else {
             throw SessionError.message(CWL("蓝牙发送队列拥塞。"))
         }

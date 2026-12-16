@@ -99,6 +99,27 @@ struct NinebotCanvasSmoke {
         let resizedJPEG = try decoded(required(renderer.jpeg(source, in: CGRect(x: 0, y: 0, width: 240, height: 136), refresh: false)))
         precondition(resizedJPEG.extent.width == 240 && resizedJPEG.extent.height == 136)
         print("PASS: no-overlay fast path and JPEG canvas size changes remain correct")
+
+        let jpegLimit = 80 * 1024
+        config.position = .topRight
+        renderer.setBMSOverlay(red, configuration: config)
+        let bounded = try required(renderer.boundedJPEG(source, in: bounds, refresh: true,
+                                                       byteLimit: jpegLimit, qualities: [0.8, 0.5]))
+        precondition(bounded.count <= jpegLimit)
+        try expectColor(decoded(bounded), at: CGPoint(x: 420, y: 252), channel: 0)
+        precondition(renderer.boundedJPEG(source, in: bounds, refresh: false, byteLimit: 1, qualities: [0.5]) == nil)
+        print("PASS: bounded JPEG retains the overlay and rejects a frame that exceeds the byte limit")
+
+        renderer.setBMSOverlay(nil, configuration: config)
+        let wideBounds = CGRect(x: 0, y: 0, width: 960, height: 480)
+        let wideSource = try buffer(width: 960, height: 480)
+        let wideJPEG = try required(renderer.boundedJPEG(wideSource, in: wideBounds, refresh: true,
+                                                        byteLimit: jpegLimit, qualities: [0.8]))
+        let wideImage = try decoded(wideJPEG)
+        precondition(wideImage.extent == wideBounds)
+        try expectColor(wideImage, at: CGPoint(x: 16, y: 240), channel: 2)
+        try expectColor(wideImage, at: CGPoint(x: 944, y: 240), channel: 2)
+        print("PASS: a 960×480 source fills the JPEG to both horizontal edges")
     }
 
     static func buffer(width: Int, height: Int) throws -> CVPixelBuffer {
