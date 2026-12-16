@@ -19,6 +19,7 @@ on:
       - "App/**"
       - "ProjectionWidget/**"
       - "Sources/**"
+      - "Tests/**"
       - "Tools/generate_project.py"
       - "Tools/YadeaProtocolSmoke.swift"
       - "Tools/MotorcycleProtocolSmoke.swift"
@@ -44,6 +45,7 @@ jobs:
       - name: Run protocol and OTA smoke tests
         run: |
           set -euo pipefail
+          bash Tools/test.sh
           bash Tools/test_yadea.sh
           bash Tools/test_motorcycle.sh
           swiftc -swift-version 5 \
@@ -208,6 +210,7 @@ jobs:
           notes = (
               f"CarWithin 雅迪 5 寸优化版 {version}（构建 {build_num}，提交 {short_sha}）：\n"
               "- 同步上游最新主线（支持灵动岛实时活动、URL Scheme 与快捷指令自动开投）\n"
+              "- 新增按车速自动调节媒体音量（默认车速 ≤ 10 km/h 自动调至 20%，回升后自动调至 70%，支持自定义与锁屏后台）\n"
               "- CPU 软件渲染 + 独立编解码队列，锁屏后台骑行长时间不断流\n"
               "- ENOBUFS 瞬时拥塞自适应退避降档 + 断线极速重连 + 离车断 Wi-Fi 静默待机回连\n"
               "- 新增雅迪前台探测自动启动与「启动/停止 CarWithin 投屏」快捷指令动作\n"
@@ -275,6 +278,7 @@ jobs:
             - UDP 分片微间隔 Pacing + ENOBUFS 瞬时拥塞退避降档 + 静态帧保活缓存
             - 断线快速重连 + 离车断 Wi-Fi 后台静默待机自动回连
             - 雅迪前台自动启动 + 「启动/停止 CarWithin 投屏」快捷指令自动化 + 帧率/画质档位调节
+            - 按车速自动调节媒体音量：车速 ≤ 10 km/h 自动降至 20%，加速后自动恢复至 70%（可在「设置 → 声音」调整）
           EOF
           )
           gh release create "$TAG" "out/${IPA_NAME}" "out/ios-update.json" \

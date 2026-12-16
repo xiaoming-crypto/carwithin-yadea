@@ -665,6 +665,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var latestProjectionReading: ANTBMSReading?
     private var projectionPhase: String?
     private let handlebarBluetooth = HandlebarBluetoothControl()
+    private let speedVolume = SpeedVolumeController()
+    private let speedVolumeStatus = StatusLabel()
+    private var lastSpeedVolumeAuthorized: Bool?
     private let projectionActivityEnabledKey = "projectionActivityEnabled"
     private let projectionActivityDefaultEnabled = false
     private let projectionBatteryOutputKey = "projectionActivityBMSOutput"
@@ -1302,6 +1305,15 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             if control == .siri { self.handlebarBluetooth.siriRequested() }
             self.receiver.press(control)
         }
+        lastSpeedVolumeAuthorized = speedVolume.isAuthorized
+        speedVolume.onLog = { [weak self] message in self?.log(message) }
+        speedVolume.onVolumeWillChange = { [weak self] target in
+            self?.handlebarBluetooth.adoptExternalVolumeAnchor(target)
+        }
+        speedVolume.onStatusChanged = { [weak self] in
+            self?.refreshSpeedVolumeUI()
+        }
+        refreshSpeedVolumeUI()
         antBMS.liveActivityRows = { [weak self] in self?.projectionActivitySettingsRow() ?? [] }
         antBMS.onLiveReading = { [weak self] reading in
             guard let self else { return }
@@ -2540,6 +2552,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             statusLabel.text = CWL("正在启动本机 CarPlay…")
             updateProjectionActivity(restartingAutomatically ? "reconnecting" : "connecting")
             refreshHandlebarBluetooth()
+            refreshSpeedVolume()
             UIApplication.shared.isIdleTimerDisabled = true
             let startupID = UUID()
             localStartupID = startupID
@@ -2751,6 +2764,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                       preservingProjectionActivity: Bool = false, allowInstrumentAutoRestart: Bool = false) {
         if !preservingProjectionActivity { endProjectionActivity() }
         handlebarBluetooth.stop()
+        speedVolume.stop()
         if !keepVehicleNavigation { stopVehicleProjection() }
         instrumentAutoStartGeneration = UUID()
         instrumentAutoStartSuppressed = allowInstrumentAutoRestart ? nil : instrumentAutoStartEndpoint()?.key
@@ -4065,11 +4079,13 @@ extension ReceiverViewController {
                     }) { [unowned self] in self.displayPage() },
                     .control(CWL("CarPlay 外观"), icon: ("circle.lefthalf.filled", .systemBlue), appearanceControl),
                     .page(CWL("声音"), icon: ("speaker.wave.2.fill", .systemOrange), detail: { [unowned self] in
+                        let base: String
                         switch self.soundOutput {
-                        case .carWithin: return CWL("接收设备播放")
-                        case .phone: return CWL("iPhone 输出")
-                        case .browser: return CWL("Wi-Fi 伴音")
+                        case .carWithin: base = CWL("接收设备播放")
+                        case .phone: base = CWL("iPhone 输出")
+                        case .browser: base = CWL("Wi-Fi 伴音")
                         }
+                        return self.speedVolume.settings.enabled ? "\(base) · \(self.speedVolume.shortBadge)" : base
                     }) { [unowned self] in self.soundPage() },
                     .control(CWL("驾驶位"), icon: ("steeringwheel", .systemTeal), driveControl),
                     .page(CWL("车辆名称与按钮"), icon: ("car.fill", .systemTeal)) { [unowned self] in self.vehiclePage() },
@@ -4313,41 +4329,159 @@ extension ReceiverViewController {
 
     // MARK: 声音 / 车辆
 
+    private func refreshSpeedVolume() {
+        guard running, modeControl.selectedSegmentIndex == 1, speedVolume.settings.enabled else {
+            speedVolume.stop()
+            return
+        }
+        speedVolume.start(host: view)
+    }
+
+    private func refreshSpeedVolumeUI() {
+        speedVolumeStatus.text = speedVolume.statusSummary
+        let authorized = speedVolume.isAuthorized
+        let authChanged = lastSpeedVolumeAuthorized != nil && lastSpeedVolumeAuthorized != authorized
+        lastSpeedVolumeAuthorized = authorized
+        if authChanged {
+            reloadVisibleSettings()
+        }
+    }
+
+    private func speedVolumeSections() -> [SettingsSection] {
+        let current = speedVolume.settings
+        let enabledSwitch = UISwitch()
+        enabledSwitch.isOn = current.enabled
+        enabledSwitch.addAction(UIAction { [weak self, weak enabledSwitch] _ in
+            guard let self, let enabledSwitch else { return }
+            var updated = self.speedVolume.settings
+            updated.enabled = enabledSwitch.isOn
+            self.speedVolume.settings = updated
+            if updated.enabled && !self.speedVolume.isAuthorized {
+                self.speedVolume.requestPermissionIfNeeded()
+            }
+            self.speedVolume.reapplyAfterSettingsChange(
+                running: self.running && self.modeControl.selectedSegmentIndex == 1,
+                host: self.view
+            )
+            self.reloadVisibleSettings()
+        }, for: .valueChanged)
+
+        let speedOptions = SpeedVolumeController.lowSpeedOptions
+        let speedMenu = ChoiceMenu(items: speedOptions.map { "\($0) km/h" }, wrapsTitle: true)
+        speedMenu.selectedSegmentIndex = speedOptions.firstIndex(of: Int(current.lowSpeedKmh.rounded())) ?? 1
+        speedMenu.addAction(UIAction { [weak self, weak speedMenu] _ in
+            guard let self, let speedMenu, speedOptions.indices.contains(speedMenu.selectedSegmentIndex) else { return }
+            var updated = self.speedVolume.settings
+            updated.lowSpeedKmh = Double(speedOptions[speedMenu.selectedSegmentIndex])
+            self.speedVolume.settings = updated
+            self.speedVolume.reapplyAfterSettingsChange(
+                running: self.running && self.modeControl.selectedSegmentIndex == 1,
+                host: self.view
+            )
+            self.refreshSpeedVolumeUI()
+        }, for: .valueChanged)
+
+        let lowVolOptions = SpeedVolumeController.lowVolumeOptions
+        let lowVolMenu = ChoiceMenu(items: lowVolOptions.map { "\($0)%" }, wrapsTitle: true)
+        lowVolMenu.selectedSegmentIndex = lowVolOptions.firstIndex(of: current.lowVolumePercent) ?? 2
+        lowVolMenu.addAction(UIAction { [weak self, weak lowVolMenu] _ in
+            guard let self, let lowVolMenu, lowVolOptions.indices.contains(lowVolMenu.selectedSegmentIndex) else { return }
+            var updated = self.speedVolume.settings
+            updated.lowVolumePercent = lowVolOptions[lowVolMenu.selectedSegmentIndex]
+            self.speedVolume.settings = updated
+            self.speedVolume.reapplyAfterSettingsChange(
+                running: self.running && self.modeControl.selectedSegmentIndex == 1,
+                host: self.view
+            )
+            self.refreshSpeedVolumeUI()
+        }, for: .valueChanged)
+
+        let highVolOptions = SpeedVolumeController.highVolumeOptions
+        let highVolMenu = ChoiceMenu(items: highVolOptions.map { "\($0)%" }, wrapsTitle: true)
+        highVolMenu.selectedSegmentIndex = highVolOptions.firstIndex(of: current.highVolumePercent) ?? 2
+        highVolMenu.addAction(UIAction { [weak self, weak highVolMenu] _ in
+            guard let self, let highVolMenu, highVolOptions.indices.contains(highVolMenu.selectedSegmentIndex) else { return }
+            var updated = self.speedVolume.settings
+            updated.highVolumePercent = highVolOptions[highVolMenu.selectedSegmentIndex]
+            self.speedVolume.settings = updated
+            self.speedVolume.reapplyAfterSettingsChange(
+                running: self.running && self.modeControl.selectedSegmentIndex == 1,
+                host: self.view
+            )
+            self.refreshSpeedVolumeUI()
+        }, for: .valueChanged)
+
+        var rows: [SettingsRow] = [
+            .control(CWL("按车速自动调节音量"), icon: ("speedometer", .systemBlue), enabledSwitch),
+            .control(CWL("降音车速阈值"), icon: ("gauge.with.dots.needle.33percent", .systemTeal), speedMenu),
+            .control(CWL("低速媒体音量"), icon: ("speaker.wave.1.fill", .systemGreen), lowVolMenu),
+            .control(CWL("骑行媒体音量"), icon: ("speaker.wave.3.fill", .systemOrange), highVolMenu),
+            .note(speedVolumeStatus)
+        ]
+
+        if !speedVolume.isAuthorized {
+            let authTitle = speedVolume.authorizationStatus == .notDetermined
+                ? CWL("授予地理定位权限")
+                : CWL("前往系统设置开启定位")
+            rows.append(.action(authTitle, icon: ("location.fill", .systemBlue)) { [weak self] in
+                self?.speedVolume.requestPermissionIfNeeded()
+            })
+        } else if speedVolume.authorizationStatus == .authorizedWhenInUse {
+            rows.append(.action(CWL("升级为「始终允许定位」（推荐）"), icon: ("location.circle.fill", .systemIndigo)) { [weak self] in
+                self?.speedVolume.requestAlwaysAuthorization()
+            })
+        }
+
+        let lowKmh = Int(current.lowSpeedKmh.rounded())
+        let highKmh = Int(current.highSpeedKmh.rounded())
+        let footer = CWL("默认开启。投屏运行时持续读取 GPS 车速：车速降到 {1} km/h 及以下并稳定约 1 秒后自动将媒体音量调至 {2}%；车速回升到 {3} km/h 及以上后自动调至 {4}%（自带 2 km/h 防抖回差）。支持锁屏后台生效。", [
+            String(lowKmh),
+            String(current.lowVolumePercent),
+            String(highKmh),
+            String(current.highVolumePercent)
+        ])
+        return [SettingsSection(CWL("按车速自动调节音量"), footer: footer, rows)]
+    }
+
     fileprivate func soundPage() -> SettingsPageController {
         page(CWL("声音")) { [unowned self] in
-            guard outputMode == .browser else {
+            var sections: [SettingsSection] = []
+            if outputMode != .browser {
                 let phone = SoundOutput.phone
-                return [SettingsSection(footer: phone.explanation + " 停止 CarPlay 后普通音乐仍无声时，先在这里或控制中心选中耳机，并检查媒体音量。", [
+                sections.append(SettingsSection(footer: phone.explanation + " 停止 CarPlay 后普通音乐仍无声时，先在这里或控制中心选中耳机，并检查媒体音量。", [
                     .info(CWL("声音输出"), CWL("由 iPhone 输出")),
                     .info("当前声音路由", audioRouteDescription),
                     .control("选择耳机或扬声器", icon: ("headphones", .systemOrange), audioRoutePicker)
-                ])]
-            }
-            let choices = SoundOutput.allCases.filter { output in
-                switch output {
-                case .carWithin: return receivesAudioFromAnotherDevice
-                case .phone: return true
-                case .browser: return videoOutputSwitch.isOn
-                }
-            }
-            let rows = choices.map { output in
-                let icons = ["speaker.wave.2.fill", "iphone", "wifi"]
-                var row = SettingsRow.action(output.title, icon: (icons[output.rawValue], .systemOrange)) { [unowned self] in
-                    guard !self.running else {
-                        self.alert(CWL("请先停止 CarPlay"), CWL("停止后即可修改声音输出。"))
-                        return
+                ]))
+            } else {
+                let choices = SoundOutput.allCases.filter { output in
+                    switch output {
+                    case .carWithin: return receivesAudioFromAnotherDevice
+                    case .phone: return true
+                    case .browser: return videoOutputSwitch.isOn
                     }
-                    self.selectedSoundOutput = output
-                    self.audioSettingChanged()
                 }
-                row.subtitle = { output.explanation }
-                row.checked = { [unowned self] in self.soundOutput == output }
-                return row
+                let rows = choices.map { output in
+                    let icons = ["speaker.wave.2.fill", "iphone", "wifi"]
+                    var row = SettingsRow.action(output.title, icon: (icons[output.rawValue], .systemOrange)) { [unowned self] in
+                        guard !self.running else {
+                            self.alert(CWL("请先停止 CarPlay"), CWL("停止后即可修改声音输出。"))
+                            return
+                        }
+                        self.selectedSoundOutput = output
+                        self.audioSettingChanged()
+                    }
+                    row.subtitle = { output.explanation }
+                    row.checked = { [unowned self] in self.soundOutput == output }
+                    return row
+                }
+                let footer = videoOutputSwitch.isOn
+                    ? CWL("更改在下次启动 CarPlay 时生效。使用 Wi-Fi 伴音时，通话和 Siri 留在 iPhone。")
+                    : CWL("打开局域网接收页后可使用 Wi-Fi 伴音。更改在下次启动 CarPlay 时生效。")
+                sections.append(SettingsSection(footer: footer, rows))
             }
-            let footer = videoOutputSwitch.isOn
-                ? CWL("更改在下次启动 CarPlay 时生效。使用 Wi-Fi 伴音时，通话和 Siri 留在 iPhone。")
-                : CWL("打开局域网接收页后可使用 Wi-Fi 伴音。更改在下次启动 CarPlay 时生效。")
-            return [SettingsSection(footer: footer, rows)]
+            sections.append(contentsOf: speedVolumeSections())
+            return sections
         }
     }
 
@@ -4439,7 +4573,8 @@ extension ReceiverViewController {
 
     private func refreshHandlebarBluetooth() {
         guard running, modeControl.selectedSegmentIndex == 1, outputMode != .zeehoAE6 else {
-            handlebarBluetooth.stop(); return
+            handlebarBluetooth.stop()
+        speedVolume.stop(); return
         }
         handlebarBluetooth.update(
             volume: UserDefaults.standard.bool(forKey: handlebarPreference("volume")),

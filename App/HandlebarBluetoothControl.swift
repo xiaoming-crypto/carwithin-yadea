@@ -198,6 +198,20 @@ final class HandlebarBluetoothControl {
         Int((100 * value).rounded())
     }
 
+    func adoptExternalVolumeAnchor(_ target: Float) {
+        let clamped = min(max(target, 0), 1)
+        let current = audio.outputVolume
+        if anchor != nil {
+            anchor = interiorVolume(clamped)
+        }
+        volumeWrite = VolumeWrite(from: current, target: clamped)
+        let writeID = volumeWrite?.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, self.volumeWrite?.id == writeID else { return }
+            self.volumeWrite = nil
+        }
+    }
+
     func stop() {
         endSiriProbe()
         routeID = nil
