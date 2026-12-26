@@ -147,4 +147,33 @@ final class SpeedVolumeRuleTests: XCTestCase {
         XCTAssertEqual(engine.band, .unknown)
         XCTAssertNil(engine.smoothedSpeedKmh)
     }
+
+    func testBatchedLocationsWithSequentialTimestampsTriggerCleanly() {
+        let settings = SpeedVolumeSettings()
+        var engine = SpeedVolumeEngine()
+
+        // Simulate iOS delivering sequential timestamps together in one batch.
+        let batch: [(speedKmh: Double, age: TimeInterval, sampleNow: TimeInterval)] = [
+            (25, 7.0, 100.0),
+            (9, 2.0, 105.0),
+            (9, 1.0, 106.0),
+            (9, 0.0, 107.0)
+        ]
+
+        var actions: [SpeedVolumeAction] = []
+        for item in batch {
+            if let action = engine.ingest(
+                speedMetersPerSecond: item.speedKmh / 3.6,
+                speedAccuracy: 1.0,
+                horizontalAccuracy: 10.0,
+                sampleAgeSeconds: item.age,
+                now: item.sampleNow,
+                settings: settings
+            ) {
+                actions.append(action)
+            }
+        }
+        XCTAssertEqual(actions.map(\.band), [.high, .low])
+        XCTAssertEqual(actions.map(\.targetPercent), [70, 20])
+    }
 }

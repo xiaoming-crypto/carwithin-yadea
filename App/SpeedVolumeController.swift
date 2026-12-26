@@ -29,6 +29,10 @@ final class SpeedVolumeController: NSObject, CLLocationManagerDelegate {
     private weak var volumeHost: UIView?
     private var volumeView: MPVolumeView?
     private var pendingVerifyID = UUID()
+    private var rampGeneration = UUID()
+    private var lastAppliedRouteUID: String?
+    private var pendingDeferredAction: SpeedVolumeAction?
+    private var lastSampleUptime: TimeInterval = 0
     private var lastStatusNotifyAt: TimeInterval = 0
     private var lastReportedSpeedInt: Int?
     private var loggedMissingPermission = false
@@ -158,6 +162,10 @@ final class SpeedVolumeController: NSObject, CLLocationManagerDelegate {
         active = false
         loggedMissingPermission = false
         pendingVerifyID = UUID()
+        rampGeneration = UUID()
+        lastAppliedRouteUID = nil
+        pendingDeferredAction = nil
+        lastSampleUptime = 0
         lastReportedSpeedInt = nil
         lastStatusNotifyAt = 0
         engine.reset()
@@ -173,6 +181,7 @@ final class SpeedVolumeController: NSObject, CLLocationManagerDelegate {
 
     func reapplyAfterSettingsChange(running: Bool, host: UIView) {
         engine.reset()
+        reapplyReset()
         lastReportedSpeedInt = nil
         if running && settings.enabled {
             if active {
@@ -197,6 +206,9 @@ final class SpeedVolumeController: NSObject, CLLocationManagerDelegate {
         active = true
         loggedMissingPermission = false
         engine.reset()
+        rampGeneration = UUID()
+        pendingDeferredAction = nil
+        lastSampleUptime = 0
         lastReportedSpeedInt = nil
         locationManager.startUpdatingLocation()
         onLog?(CWL("按车速自动调音量已开启：≤{1} km/h → {2}%，≥{3} km/h → {4}%", [
@@ -263,6 +275,42 @@ final class SpeedVolumeController: NSObject, CLLocationManagerDelegate {
         }
     }
 
+    private func reapplyReset() {
+        rampGeneration = UUID()
+        pendingDeferredAction = nil
+        lastSampleUptime = 0
+    }
+
+    private var isVoiceCallOrHFPActive: Bool {
+        audio.category == .playAndRecord
+            || audio.mode == .voiceChat
+            || audio.currentRoute.outputs.contains { $0.portType == .bluetoothHFP }
+    }
+
+    func handleAudioRouteChanged() {
+        guard active, settings.enabled, !isVoiceCallOrHFPActive else { return }
+        if let deferred = pendingDeferredAction {
+            pendingDeferredAction = nil
+            applyVolume(deferred, settings: settings)
+            return
+        }
+        guard engine.band != .unknown else { return }
+        let currentUID = audio.currentRoute.outputs.first?.uid
+        guard let currentUID, currentUID != lastAppliedRouteUID else { return }
+        let current = settings
+        let targetVolume = engine.band == .low ? current.lowVolume : current.highVolume
+        let targetPercent = engine.band == .low ? current.lowVolumePercent : current.highVolumePercent
+        let speedKmh = engine.smoothedSpeedKmh ?? 0
+        let action = SpeedVolumeAction(
+            band: engine.band,
+            targetVolume: targetVolume,
+            targetPercent: targetPercent,
+            speedKmh: speedKmh
+        )
+        onLog?(CWL("声音路由切换，已同步当前车速目标音量 {1}%", [String(targetPercent)]))
+        applyVolume(action, settings: current)
+    }
+
     private func handleLocations(_ locations: [CLLocation]) {
         guard active else { return }
         let current = settings
@@ -271,17 +319,21 @@ final class SpeedVolumeController: NSObject, CLLocationManagerDelegate {
             return
         }
         let now = ProcessInfo.processInfo.systemUptime
+        let nowDate = Date()
         var triggeredAction: SpeedVolumeAction?
         let previousSpeedMissing = engine.smoothedSpeedKmh == nil
 
         for location in locations {
-            let age = abs(location.timestamp.timeIntervalSinceNow)
+            let age = max(0, nowDate.timeIntervalSince(location.timestamp))
+            let candidateUptime = now - age
+            let sampleNow = max(lastSampleUptime, candidateUptime)
+            lastSampleUptime = sampleNow
             if let action = engine.ingest(
                 speedMetersPerSecond: location.speed,
                 speedAccuracy: location.speedAccuracy,
                 horizontalAccuracy: location.horizontalAccuracy,
                 sampleAgeSeconds: age,
-                now: now,
+                now: sampleNow,
                 settings: current
             ) {
                 triggeredAction = action
@@ -307,15 +359,20 @@ final class SpeedVolumeController: NSObject, CLLocationManagerDelegate {
     }
 
     private func applyVolume(_ action: SpeedVolumeAction, settings current: SpeedVolumeSettings) {
-        let target = action.targetVolume
-        onVolumeWillChange?(target)
+        if isVoiceCallOrHFPActive {
+            pendingDeferredAction = action
+            onLog?(CWL("通话/语音路由进行中，已延后调整媒体音量至 {1}%", [String(action.targetPercent)]))
+            return
+        }
+        pendingDeferredAction = nil
+        lastAppliedRouteUID = audio.currentRoute.outputs.first?.uid
 
+        let target = action.targetVolume
+        let startVolume = audio.outputVolume
+        let generation = UUID()
+        rampGeneration = generation
         let writeID = UUID()
         pendingVerifyID = writeID
-        let appliedDirect = tds_set_system_volume(target)
-        if !appliedDirect {
-            writeThroughVolumeView(target)
-        }
 
         let speedText = "\(Int(action.speedKmh.rounded())) km/h"
         if action.band == .low {
@@ -328,10 +385,38 @@ final class SpeedVolumeController: NSObject, CLLocationManagerDelegate {
             ]))
         }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
-            guard let self, self.active, self.pendingVerifyID == writeID else { return }
-            if abs(self.audio.outputVolume - target) >= 0.035 {
-                self.writeThroughVolumeView(target)
+        let delta = target - startVolume
+        let steps: [Float]
+        if abs(delta) >= 0.18 {
+            steps = [startVolume + delta * 0.35, startVolume + delta * 0.70, target]
+        } else {
+            steps = [target]
+        }
+
+        for (index, rawStep) in steps.enumerated() {
+            let step = min(max(rawStep, 0), 1)
+            let isFinal = index == steps.count - 1
+            let delay = TimeInterval(index) * 0.11
+            let execute = { [weak self] in
+                guard let self, self.active, self.rampGeneration == generation, !self.isVoiceCallOrHFPActive else { return }
+                self.onVolumeWillChange?(step)
+                let appliedDirect = tds_set_system_volume(step)
+                if !appliedDirect {
+                    self.writeThroughVolumeView(step)
+                }
+                if isFinal {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+                        guard let self, self.active, self.pendingVerifyID == writeID, !self.isVoiceCallOrHFPActive else { return }
+                        if abs(self.audio.outputVolume - target) >= 0.035 {
+                            self.writeThroughVolumeView(target)
+                        }
+                    }
+                }
+            }
+            if delay == 0 {
+                execute()
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: execute)
             }
         }
     }

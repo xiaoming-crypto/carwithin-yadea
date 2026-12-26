@@ -700,7 +700,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let handlebarBluetooth = HandlebarBluetoothControl()
     private let speedVolume = SpeedVolumeController()
     private let speedVolumeStatus = StatusLabel()
-    private var lastSpeedVolumeAuthorized: Bool?
+    private var lastSpeedVolumeAuthStatus: CLAuthorizationStatus?
     private let projectionActivityEnabledKey = "projectionActivityEnabled"
     private let projectionActivityDefaultEnabled = false
     private let projectionBatteryOutputKey = "projectionActivityBMSOutput"
@@ -753,12 +753,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     }
 
     @MainActor var isBackgroundProjectionEstablished: Bool {
-        running && !waitingForNetwork && controlConnectedInSession && (!keepAliveSwitch.isOn || keepAlive.isRunning)
+        running && !waitingForNetwork && controlConnectedInSession && (!keepAliveSwitch.isOn || (keepAlive.isRunning && keepAlive.isPlaying))
     }
 
     @MainActor
     func retryBackgroundKeepAliveIfNeeded() {
-        guard running, keepAliveSwitch.isOn, !keepAlive.isRunning else { return }
+        guard running, keepAliveSwitch.isOn, (!keepAlive.isRunning || !keepAlive.isPlaying) else { return }
         if keepAlive.start() {
             log(CWL("后台保持在后台启动期间重试成功"))
         }
@@ -1341,7 +1341,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             if control == .siri { self.handlebarBluetooth.siriRequested() }
             self.receiver.press(control)
         }
-        lastSpeedVolumeAuthorized = speedVolume.isAuthorized
+        lastSpeedVolumeAuthStatus = speedVolume.authorizationStatus
         speedVolume.onLog = { [weak self] message in self?.log(message) }
         speedVolume.onVolumeWillChange = { [weak self] target in
             self?.handlebarBluetooth.adoptExternalVolumeAnchor(target)
@@ -4846,9 +4846,9 @@ extension ReceiverViewController {
 
     private func refreshSpeedVolumeUI() {
         speedVolumeStatus.text = speedVolume.statusSummary
-        let authorized = speedVolume.isAuthorized
-        let authChanged = lastSpeedVolumeAuthorized != nil && lastSpeedVolumeAuthorized != authorized
-        lastSpeedVolumeAuthorized = authorized
+        let status = speedVolume.authorizationStatus
+        let authChanged = lastSpeedVolumeAuthStatus != nil && lastSpeedVolumeAuthStatus != status
+        lastSpeedVolumeAuthStatus = status
         if authChanged {
             reloadVisibleSettings()
         }
@@ -4886,6 +4886,7 @@ extension ReceiverViewController {
                 host: self.view
             )
             self.refreshSpeedVolumeUI()
+            self.reloadVisibleSettings()
         }, for: .valueChanged)
 
         let lowVolOptions = SpeedVolumeController.lowVolumeOptions
@@ -4901,6 +4902,7 @@ extension ReceiverViewController {
                 host: self.view
             )
             self.refreshSpeedVolumeUI()
+            self.reloadVisibleSettings()
         }, for: .valueChanged)
 
         let highVolOptions = SpeedVolumeController.highVolumeOptions
@@ -4916,6 +4918,7 @@ extension ReceiverViewController {
                 host: self.view
             )
             self.refreshSpeedVolumeUI()
+            self.reloadVisibleSettings()
         }, for: .valueChanged)
 
         var rows: [SettingsRow] = [
@@ -5916,6 +5919,7 @@ extension ReceiverViewController {
             guard let self else { return }
             self.refreshAirPlayPlaybackStatus()
             self.refreshHandlebarBluetooth()
+            self.speedVolume.handleAudioRouteChanged()
             self.log("当前声音路由：\(self.audioRouteDescription)")
             self.reloadVisibleSettings()
         }
