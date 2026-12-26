@@ -21,6 +21,7 @@ on:
       - "Sources/**"
       - "Tests/**"
       - "Tools/generate_project.py"
+      - "Tools/generate_release_notes.py"
       - "Tools/YadeaProtocolSmoke.swift"
       - "Tools/MotorcycleProtocolSmoke.swift"
       - "Tools/UpdateSmoke.swift"
@@ -41,6 +42,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Run protocol and OTA smoke tests
         run: |
@@ -201,39 +204,22 @@ jobs:
           IPA_SIZE=$(wc -c < "$IPA_PATH" | tr -d ' ')
           IPA_SHA256=$(shasum -a 256 "$IPA_PATH" | awk '{print $1}')
 
-          python3 - "$VERSION" "$BUILD_NUM" "$MIN_OS" "$TAG" "$IPA_NAME" "$IPA_SIZE" "$IPA_SHA256" "$SHORT_SHA" <<'PYEOF'
-          import json
-          import sys
-          from pathlib import Path
-
-          version, build_num, min_os, tag, ipa_name, ipa_size, sha256, short_sha = sys.argv[1:]
-          notes = (
-              f"CarWithin 雅迪 5 寸优化版 {version}（构建 {build_num}，提交 {short_sha}）：\n"
-              "- 同步上游最新主线（支持灵动岛实时活动、URL Scheme 与快捷指令自动开投）\n"
-              "- 新增按车速自动调节媒体音量（默认车速 ≤ 10 km/h 自动调至 20%，回升后自动调至 70%，支持自定义与锁屏后台）\n"
-              "- CPU 软件渲染 + 独立编解码队列，锁屏后台骑行长时间不断流\n"
-              "- ENOBUFS 瞬时拥塞自适应退避降档 + 断线极速重连 + 离车断 Wi-Fi 静默待机回连\n"
-              "- 新增雅迪前台探测自动启动与「启动/停止 CarWithin 投屏」快捷指令动作\n"
-              "- App 内 OTA 更新源已切换为当前仓库"
-          )
-          metadata = {
-              "schemaVersion": 1,
-              "product": "CarWithin",
-              "platform": "ios",
-              "version": version,
-              "build": int(build_num),
-              "minimumOSVersion": min_os,
-              "releaseTag": tag,
-              "ipaName": ipa_name,
-              "size": int(ipa_size),
-              "sha256": sha256,
-              "notes": notes,
-          }
-          Path("out/ios-update.json").write_text(
-              json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
-              encoding="utf-8",
-          )
-          PYEOF
+          python3 Tools/generate_release_notes.py \
+            --version "$VERSION" \
+            --build "$BUILD_NUM" \
+            --min-os "$MIN_OS" \
+            --tag "$TAG" \
+            --ipa-name "$IPA_NAME" \
+            --ipa-size "$IPA_SIZE" \
+            --sha256 "$IPA_SHA256" \
+            --short-sha "$SHORT_SHA" \
+            --bundle-id "$BUNDLE_ID" \
+            --mfi-status "$MFI_STATUS" \
+            --ota-status "${OTA_STATUS:-未配置}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --out-json out/ios-update.json \
+            --out-md out/release-notes.md \
+            --out-title out/release-title.txt
 
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "BUILD_NUM=$BUILD_NUM" >> "$GITHUB_ENV"
@@ -265,22 +251,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          NOTES=$(cat <<EOF
-          基于上游 CarWithin (${VERSION}) 构建的雅迪 5 寸优化版（未签名 IPA，安装前请使用个人签名工具签名）。
-
-          - **构建提交**: \`${GITHUB_SHA::7}\`
-          - **构建号**: \`${BUILD_NUM}\`
-          - **Bundle ID**: \`${BUNDLE_ID}\`
-          - **MFi 身份**: ${MFI_STATUS}
-          - **OTA 状态**: ${OTA_STATUS:-未配置}
-          - **核心优化**:
-            - CPU 软件渲染与独立渲染/JPEG 编码管线，锁屏后台长跑稳定且不阻塞 H.264 解码队列
-            - UDP 分片微间隔 Pacing + ENOBUFS 瞬时拥塞退避降档 + 静态帧保活缓存
-            - 断线快速重连 + 离车断 Wi-Fi 后台静默待机自动回连
-            - 雅迪前台自动启动 + 「启动/停止 CarWithin 投屏」快捷指令自动化 + 帧率/画质档位调节
-            - 按车速自动调节媒体音量：车速 ≤ 10 km/h 自动降至 20%，加速后自动恢复至 70%（可在「设置 → 声音」调整）
-          EOF
-          )
+          TITLE="$(cat out/release-title.txt)"
           gh release create "$TAG" "out/${IPA_NAME}" "out/ios-update.json" \
-            --title "CarWithin Yadea ${VERSION} (${GITHUB_SHA::7})" \
-            --notes "$NOTES"
+            --title "$TITLE" \
+            --notes-file out/release-notes.md
