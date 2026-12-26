@@ -735,12 +735,19 @@ public final class CarLifeLink {
         }
     }
 
+    private boolean exactCanvas;
+
+    /** Independent of the device-info dialect. Baidu otherwise maps custom sizes to 16:9. */
+    public void preferExactCanvas() {
+        exactCanvas = true;
+    }
+
     private void askContentEncryption() {
         try {
             Proto.Writer feature = new Proto.Writer().str(1, "CONTENT_ENCRYPTION").int32(2, 1);
             // CarWith keeps its own resolution policy unless it is told to disable it; without this the
             // canvas asked for in 0x18007 can come back with a different height (1024×608 → 1024×576).
-            Proto.Writer resolution = officialDeviceInfo
+            Proto.Writer resolution = officialDeviceInfo || exactCanvas
                     ? new Proto.Writer().str(1, "DISABLE_RESOLUTION_OPTION").int32(2, 1)
                     : null;
             Proto.Writer body = new Proto.Writer().int32(1, resolution == null ? 1 : 2)
@@ -845,6 +852,19 @@ public final class CarLifeLink {
         return true;
     }
 
+    // CarlifeCarHardKeyCode is a single protobuf int on the existing encrypted touch channel.
+    private static final int MSG_HARD_KEY = 0x68008;
+    public boolean dashboardKey(int code) {
+        if (closed || !videoStarted) return false;
+        synchronized (touchQueue) {
+            if (touchQueue.size() >= 12) return false;
+            touchQueue.add(new int[]{MSG_HARD_KEY,code});
+            ensureTouchThread();
+            touchQueue.notifyAll();
+        }
+        return true;
+    }
+
     private void ensureTouchThread() {
         if (touchThreadStarted) {
             return;
@@ -864,7 +884,9 @@ public final class CarLifeLink {
                     cmd = touchQueue.poll();
                 }
                 try {
-                    byte[] body = new Proto.Writer().int32(1, cmd[1]).int32(2, cmd[2]).toByteArray();
+                    Proto.Writer fields = new Proto.Writer().int32(1, cmd[1]);
+                    if (cmd[0] != MSG_HARD_KEY) fields.int32(2,cmd[2]);
+                    byte[] body = fields.toByteArray();
                     byte[] wire = encryptionOn ? aesOrThrow(Cipher.ENCRYPT_MODE, body) : body;
                     writeFrame(Channel.TOUCH, cmd[0], wire);
                 } catch (Exception e) {

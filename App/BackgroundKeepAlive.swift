@@ -25,6 +25,7 @@ final class BackgroundKeepAlive {
     private var watchdog: Timer?
     private var restarts = 0
     private(set) var isRunning = false
+    var isPlaying: Bool { player?.isPlaying == true }
     var onLog: ((String) -> Void)?
 
     private static let lock = NSLock()
@@ -38,7 +39,12 @@ final class BackgroundKeepAlive {
 
     @discardableResult
     func start() -> Bool {
-        guard !isRunning else { return true }
+        if isRunning {
+            // A route change can stop playback just before the app is suspended.
+            // Do not wait for the two-second watchdog after leaving the foreground.
+            if player?.isPlaying != true { revive(reason: CWL("检测到静音播放已停止")) }
+            return player?.isPlaying == true
+        }
         Self.setHolding(true)
         guard play(reason: nil) else { Self.setHolding(false); return false }
         isRunning = true; restarts = 0

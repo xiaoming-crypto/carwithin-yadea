@@ -48,6 +48,7 @@ internal val appContributors = listOf(
     SupportContributor("JerryFake", "张雪 820R 仪表适配与实车测试", "JerryFake"),
     SupportContributor("nfx3636245877-dotcom", "BMS 后台卡片渲染、ANT 回前台重连与实车反馈", "nfx3636245877-dotcom"),
     SupportContributor("kanen321", "春风 800MT-X 仪表适配、双通道保活、竖屏画幅与视频转码优化", "kanen321"),
+    SupportContributor("flymess", "Android 无极 250RR 仪表 PXC 协议适配投稿", "flymess"),
     SupportContributor("silas-zones", "无极 250RR 仪表适配及实车测试图案验证", "silas-zones"),
     SupportContributor("FANpingan", "Android 荣耀 CarLife 转换盒连接修复", "FANpingan"),
     SupportContributor("Yont502", "极核 AE3／AE3i 五寸档位与协议验证", "Yont502"),

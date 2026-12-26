@@ -34,17 +34,18 @@ internal data class OutputDisplayArea(val left: Int = 0, val right: Int = 0, val
 internal fun OutputDisplayAreaDialog(
     model: InstrumentModel,
     initial: OutputDisplayArea,
+    imported: VehicleProfile? = null,
     dismiss: () -> Unit,
     apply: (OutputDisplayArea) -> Unit,
 ) {
-    val profile = requireNotNull(model.profile)
+    val profile = imported?.profile ?: requireNotNull(model.profile)
     val width = profile.width()
     val height = profile.height()
     var area by remember(model, initial) { mutableStateOf(initial) }
     val green = MaterialTheme.colorScheme.tertiary
     AlertDialog(
         onDismissRequest = dismiss,
-        title = { Text("显示区域 · ${model.title}") },
+        title = { Text("显示区域 · " + (imported?.name ?: model.title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Canvas(Modifier.fillMaxWidth().aspectRatio(width.toFloat() / height)) {

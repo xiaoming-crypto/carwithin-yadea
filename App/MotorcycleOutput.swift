@@ -13,6 +13,9 @@ final class MotorcycleOutput {
 
     deinit { stop() }
 
+    // Read on the receiver queue. Recovery pauses input between instrument pairs.
+    var koveInputEpoch: UInt64? { session?.koveInputEpoch }
+
     func start(localAddress: String, targetAddress: String, device: UUID?, profile: MotorcycleProfile,
                eryaVideoPort: UInt16 = 11111, eryaControlPort: UInt16 = 11113,
                yadeaScale: Double = 1, yadeaVertical: Double = 0,
@@ -70,6 +73,12 @@ final class MotorcycleOutput {
         private let kove450RR: Kove450RRRecovery?
         // Captured at admission. A queued picture from an earlier instrument pair cannot cross the handshake.
         private var instrumentEpoch: UInt64 = 0
+        var koveInputEpoch: UInt64? {
+            lock.withLock {
+                guard kove450RR != nil, !cancelled, acceptingFrames, pausedParameters == nil else { return nil }
+                return instrumentEpoch
+            }
+        }
         // Protected by lock. While non-nil, input contributes at most one SPS/PPS pair and never queues a picture.
         private var pausedParameters: VideoParameterSets?
         private let eryaVideoPort: UInt16
@@ -237,6 +246,7 @@ final class MotorcycleOutput {
                         report("正在投屏 · \(encodeWidth)×\(encodeHeight) · H.264", revision: revision)
                     }
                 } catch {
+                    if kove450RR != nil { lock.withLock { acceptingFrames = false } }
                     if active {
                         onLog("\(profile.title)输出失败：\(error.localizedDescription)")
                         if error is Kove450RRRecovery.Exhausted { report(error.localizedDescription) }

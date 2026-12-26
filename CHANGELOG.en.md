@@ -4,6 +4,28 @@
 
 For release packages, checksums, and full release assets, see [GitHub Releases](https://github.com/xmz28/CarWithin/releases).
 
+## iOS 1.3.0 (31)
+
+- Improved recovery when a dashboard freezes after returning to the Home Screen or locking the phone. If Wi-Fi returns without new CarPlay frames, the app attempts to restore the video source.
+- Improved reconnection for the CFMOTO 500SR, Ninebot 4.3-inch and ZEEHO AE2. The ZXMOTO 820R now renegotiates the video format and starts with a keyframe.
+- Fixed a stall at the buffer edge in the browser compatibility player. Added Traditional Chinese, Japanese and Italian interfaces.
+- [Methods and results (Chinese)](docs/ios-1.3.0-recovery.md)
+
+## 1.2.2 Updates
+
+- Improves Wi-Fi address stabilization, startup recovery after network changes, and bounded control connection retry.
+- Adds automatic dashboard suggestions, preset QR import from Photos, negotiated source canvas and screen recovery improvements.
+- Updates selected Kove and Wuyang-Honda dashboards, adds experimental NWZ150 and optional touch return.
+- Experimental factory CarLink setup supports BLE network negotiation and Wi-Fi preset selection or updates. Vehicle video and reconnection require verification.
+- Version 1.2.1 (29) remains a prerelease. Initial startup after changing Wi-Fi can still require retry.
+
+## 1.2.0 Updates
+
+- To show the navigation map on the external screen, stop projection and turn on Map only on secondary display below Display in CarPlay settings. The phone keeps the full touch interface. The main screen appears while waiting for the map or after the secondary stream disconnects.
+- BMS adds a vertical layout and a Ninebot bottom-right shortcut. The map can show battery data in the browser and on dashboards that already support the overlay.
+- Improved video recovery and streaming on 4.3, 5 and 7 inch Ninebot displays and memory use on ZEEHO AE6 Pro. Honda NS125LA users can restore the projection page manually.
+- Added experimental read-only Daly / 100Balance and TianPower profiles, improved LuXing reconnection and adjusted local CarPlay clock sync on iOS 16.
+
 ## 1.1.3 Updates
 
 - Added seven experimental dashboard presets for the CFMOTO 450MT, 450NK, 675NK and 800NK Advanced, Wuyang Honda NWF150 smart armrest edition, GK STORR500 and 2026 Voge DS625X.

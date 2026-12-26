@@ -20,10 +20,44 @@ final class NinebotOutput {
 
     /// Use the same source port, packet and reply parser as a running session.
     static func verifyInstrument(localIP: String, targetIP: String, mode: Mode) -> Bool {
-        do {
+        probe(localIP: localIP, targetIP: targetIP, mode: mode, requireExactMode: true) != nil
+    }
+
+    /// Discovery borrows the projection port. Cancel must release it before a manual start.
+    final class DiscoveryProbe: @unchecked Sendable {
+        private let lock = NSLock()
+        private var socket: NinebotUDPSocket?
+        private var cancelled = false
+
+        func open(localIP: String, targetIP: String) throws -> NinebotUDPSocket {
+            lock.lock()
+            defer { lock.unlock() }
+            guard !cancelled, socket == nil else { throw NinebotSocketError.closed }
             let port = NinebotH264Packetizer.controlPort
-            let socket = try NinebotUDPSocket(localIP: localIP, localPort: port, remoteIP: targetIP, remotePort: port)
-            defer { socket.close() }
+            let value = try NinebotUDPSocket(localIP: localIP, localPort: port, remoteIP: targetIP, remotePort: port)
+            socket = value
+            return value
+        }
+
+        func cancel() {
+            lock.lock()
+            defer { lock.unlock() }
+            cancelled = true
+            socket?.close()
+            socket = nil
+        }
+    }
+
+    /// The 5 and 7 inch units take the same request. Only the latter includes a conversation ID.
+    static func identifyInstrument(localIP: String, targetIP: String, jpeg: Bool, discovery: DiscoveryProbe = DiscoveryProbe()) -> Mode? {
+        probe(localIP: localIP, targetIP: targetIP, mode: jpeg ? .fourThreeInch : .fiveInch, requireExactMode: false, discovery: discovery)
+    }
+
+    private static func probe(localIP: String, targetIP: String, mode: Mode, requireExactMode: Bool,
+                              discovery: DiscoveryProbe = DiscoveryProbe()) -> Mode? {
+        do {
+            let socket = try discovery.open(localIP: localIP, targetIP: targetIP)
+            defer { discovery.cancel() }
             let counter = UInt32.random(in: 1...UInt32.max)
             let packet = mode == .fourThreeInch ? NinebotJPEGPacketizer.heartbeat(counter: counter)
                                                : NinebotH264Packetizer.heartbeat(counter: counter)
@@ -31,15 +65,15 @@ final class NinebotOutput {
             let deadline = ProcessInfo.processInfo.systemUptime + 0.6
             while ProcessInfo.processInfo.systemUptime < deadline {
                 if let response = try socket.receive() {
-                    let reply = mode == .sevenInch ? NinebotH264Packetizer.sevenInchHeartbeatReply(response)?.counter
-                                                  : NinebotH264Packetizer.heartbeatReplyCounter(response)
-                    if reply == counter { return true }
+                    if (!requireExactMode || mode == .sevenInch),
+                       NinebotH264Packetizer.sevenInchHeartbeatReply(response)?.counter == counter { return .sevenInch }
+                    if mode != .sevenInch, NinebotH264Packetizer.heartbeatReplyCounter(response) == counter { return mode }
                 } else {
                     Thread.sleep(forTimeInterval: 0.02)
                 }
             }
-        } catch { return false }
-        return false
+        } catch { return nil }
+        return nil
     }
 
     typealias DecoderFactory = (Data, @escaping (CVPixelBuffer) -> Void, @escaping (Error) -> Void) throws -> TailingH264Decoder
@@ -165,6 +199,11 @@ final class NinebotOutput {
         private var nextVideoFrame = 0.0
         private var jpegSendScheduled = false
         private var status = ""
+        private var link = NinebotLinkQuality()
+        private var loggedQualityAt = -Double.infinity
+        private var mismatchAt: Double?
+        private var activeRate = 0
+        private var emptyEncodes = 0
 
         func setBMSOverlay(_ image: CGImage?, configuration: ANTBMSCardConfiguration) {
             canvas.setBMSOverlay(image, configuration: configuration)
@@ -202,12 +241,12 @@ final class NinebotOutput {
                 }
                 scheduleTicks()
             } catch let error as NinebotSocketError where startupRetries < 8 &&
-                    ((!usesJPEG && error.isAddressInUse) || (usesJPEG && (error.isTransient || error.isRoutingError))) {
+                    (error.isAddressInUse || (usesJPEG && (error.isTransient || error.isRoutingError))) {
                 startupRetries += 1
                 if startupRetries == 1 {
                     onLog(error.localizedDescription)
                 }
-                report(error.isAddressInUse ? CWL("投屏端口正在使用，正在等待释放…") : CWL("未收到仪表回应，请检查 Wi-Fi 和仪表 IP。"))
+                report(error.isAddressInUse ? CWL("九号投屏端口被占用，请退出其他投屏应用，正在重试…") : CWL("未收到仪表回应，请检查 Wi-Fi 和仪表 IP。"))
                 queue.asyncAfter(deadline: .now() + 1) { [weak self] in
                     guard let self else { return }
                     if !self.usesJPEG, let currentWiFiAddress = self.currentWiFiAddress {
@@ -234,6 +273,9 @@ final class NinebotOutput {
             control = try NinebotUDPSocket(localIP: local, localPort: controlPort, remoteIP: targetAddress, remotePort: controlPort)
             video = videoSocket
             boundAddress = local
+            link = NinebotLinkQuality()
+            loggedQualityAt = -.infinity
+            mismatchAt = nil
         }
 
         private func scheduleTicks() {
@@ -285,7 +327,9 @@ final class NinebotOutput {
             origin = now
             waitingForRecoveryReply = true
             if usesJPEG {
-                counter = .max
+                // A new BLE navigation session starts at zero. For a Wi-Fi-only
+                // rebind continue the counter to reject delayed acknowledgements.
+                if waitsForNavigationAfterLoss { counter = .max }
                 jpegPacketizer = NinebotJPEGPacketizer()
             }
             recoveryNeedsNavigation = false
@@ -427,8 +471,7 @@ final class NinebotOutput {
             guard let video, let control else { return }
             do {
                 if now >= nextHeartbeat {
-                    if !usesJPEG || waitsForNavigationAfterLoss,
-                       let currentWiFiAddress, currentWiFiAddress() != boundAddress {
+                    if let currentWiFiAddress, currentWiFiAddress() != boundAddress {
                         beginTransportRecovery("Wi-Fi 地址已断开或改变", needsNavigation: needsNavigationForRecovery)
                         return
                     }
@@ -445,7 +488,30 @@ final class NinebotOutput {
                 }
                 for _ in 0..<8 {
                     guard let response = try control.receive(toleratingRoutingErrors: usesJPEG && !waitsForNavigationAfterLoss) else { break }
-                    if sevenInch, let reply = NinebotH264Packetizer.sevenInchHeartbeatReply(response) {
+                    let wide = NinebotH264Packetizer.sevenInchHeartbeatReply(response)
+                    let standard = NinebotH264Packetizer.heartbeatReplyCounter(response)
+                    // 4.3 and 5 share a 20-byte response. A 16-byte mpv echo
+                    // alone cannot prove the presence of a 4.3-inch display.
+                    if let other = sevenInch ? standard : wide?.counter,
+                       lastReply == nil, let sent = pendingHeartbeats[other], now - sent < Self.replyTimeout {
+                        if mismatchAt == nil {
+                            let hint = sevenInch ? CWL("收到普通仪表回应，请核对九号 5 寸或 4.3 寸档位。")
+                                                : CWL("收到七寸仪表回应，请核对九号 7 寸档位。")
+                            onLog(hint)
+                            report(hint)
+                        }
+                        mismatchAt = now
+                        continue
+                    }
+                    if !sevenInch, sentPicture, let lastReply, now - lastReply < Self.replyTimeout,
+                       NinebotLinkQuality.indicatesLoss(response, videoSSRC: usesJPEG ? jpegPacketizer.ssrc : 0) {
+                        if link.loss(at: now), !usesJPEG {
+                            lastKeyframe = -.infinity
+                            lastFrame = -.infinity
+                        }
+                        continue
+                    }
+                    if sevenInch, let reply = wide {
                         guard let sentAt = takeHeartbeat(reply.counter, at: now) else { continue }
                         if kcp?.conversation != reply.conversation {
                             if kcp != nil { waitingForRecoveryReply = true }
@@ -459,7 +525,7 @@ final class NinebotOutput {
                         lastReply = sentAt
                         recoveryAttempt = 0
                         confirmTransportRecovery()
-                    } else if !sevenInch, let reply = NinebotH264Packetizer.heartbeatReplyCounter(response) {
+                    } else if !sevenInch, let reply = standard {
                         guard counter &- reply < 8 else { continue }
                         if usesJPEG {
                             guard let sentAt = takeHeartbeat(reply, at: now) else { continue }
@@ -485,6 +551,16 @@ final class NinebotOutput {
                         }
                     }
                 }
+                if let mismatchAt, lastReply == nil {
+                    if now - mismatchAt < Self.replyTimeout { return }
+                    self.mismatchAt = nil
+                }
+                if let lastReply, now - lastReply < Self.replyTimeout, now - loggedQualityAt >= 10 {
+                    loggedQualityAt = now
+                    let detail = sevenInch ? "KCP ACK=\(acknowledgedVideo)" :
+                        usesJPEG ? "JPEG q\(Int(link.jpegQuality * 100))" : "目标 \(link.bitrate / 1000) kbps"
+                    onLog("九号 \(mode) 心跳往返 \(link.rttMS) ms，\(detail)，丢包反馈 \(link.reports) 次")
+                }
                 if usesJPEG {
                     guard let lastReply else {
                         if now - origin >= Self.replyTimeout {
@@ -497,7 +573,8 @@ final class NinebotOutput {
                         return
                     }
                     guard now - lastReply < Self.replyTimeout else {
-                        if waitsForNavigationAfterLoss {
+                        // A manual Wi-Fi projection can recover without a BLE navigation request.
+                        if currentWiFiAddress != nil {
                             beginTransportRecovery("4.3 寸 RTCP 超时", needsNavigation: needsNavigationForRecovery)
                             return
                         }
@@ -594,6 +671,8 @@ final class NinebotOutput {
         private func takeHeartbeat(_ counter: UInt32, at now: TimeInterval) -> TimeInterval? {
             guard let sentAt = pendingHeartbeats.removeValue(forKey: counter),
                   sentAt > (lastReply ?? -.infinity), now - sentAt < Self.replyTimeout else { return nil }
+            mismatchAt = nil
+            link.reply(after: now - sentAt, at: now)
             return sentAt
         }
 
@@ -610,7 +689,7 @@ final class NinebotOutput {
 
         private func handleTransportError(_ error: Error) {
             let linkTimedOut = (error as? NinebotKCPVideo.Failure) == .noAcknowledgement
-            if (!usesJPEG || waitsForNavigationAfterLoss), currentWiFiAddress != nil,
+            if currentWiFiAddress != nil,
                linkTimedOut || (error as? NinebotSocketError)?.requiresRebind == true {
                 beginTransportRecovery(error.localizedDescription, needsNavigation: needsNavigationForRecovery)
             } else {
@@ -651,16 +730,20 @@ final class NinebotOutput {
             fresh = false
             let inputTime = pendingJPEGInputTime
             pendingJPEGInputTime = nil
-            guard let jpeg = canvas.jpeg(latest, in: bounds, refresh: refresh) else {
+            guard let jpeg = canvas.jpeg(latest, in: bounds, refresh: refresh, quality: link.jpegQuality) else {
                 logCodecFailure(CWL(" JPEG 编码"), ConfigurationError(CWL("无法生成九号 4.3 寸画面")))
                 return
             }
             jpegTimestamp = UInt32(truncatingIfNeeded: Self.unixMilliseconds)
             let packets = try jpegPacketizer.packets(for: jpeg, timestamp: jpegTimestamp)
             do {
-                for packet in packets {
+                for (index, packet) in packets.enumerated() {
                     guard active else { return }
                     try video.send(packet)
+                    // Bound the delay even for a busy map, keeping control ticks responsive.
+                    if packets.count > 4, index + 1 < packets.count, index < 48, index % 3 == 2 {
+                        usleep(300)
+                    }
                 }
                 sentPicture = true
                 jpegFramesSent += 1
@@ -669,6 +752,7 @@ final class NinebotOutput {
                 }
             } catch let error as NinebotSocketError where error.isTransient {
                 jpegFramesDropped += 1
+                _ = link.loss(at: now)
             }
             if now - lastJPEGReport >= 5 {
                 lastJPEGReport = now
@@ -691,14 +775,21 @@ final class NinebotOutput {
 
         private func encode(_ image: CVPixelBuffer, at now: Double) -> H264EncodedFrame? {
             do {
+                let rate = sevenInch ? 2_000_000 : link.bitrate
+                if let encoder, activeRate != rate {
+                    try encoder.updateVideoRate(rate)
+                    if rate > activeRate { lastKeyframe = -.infinity }
+                    activeRate = rate
+                }
                 if encoder == nil {
                     guard now - lastCodecFailure >= 0.5 else { return nil }
                     let format = sevenInch ? NinebotOutput.sevenInchFormat : (NinebotOutput.width, NinebotOutput.height, NinebotOutput.fps)
-                    encoder = try H264Encoder(width: format.0, height: format.1, fps: format.2, bitrate: sevenInch ? 2_000_000 : 1_500_000,
+                    encoder = try H264Encoder(width: format.0, height: format.1, fps: format.2, bitrate: rate,
                                               profileLevel: sevenInch ? kVTProfileLevel_H264_Baseline_3_1 : kVTProfileLevel_H264_Baseline_AutoLevel) { [weak self] result in
                         guard let self else { return }
                         self.lock.withLock { self.encoded = result }
                     }
+                    activeRate = rate
                     lastKeyframe = -.infinity
                 }
                 guard let encoder else { return nil }
@@ -709,10 +800,19 @@ final class NinebotOutput {
                     defer { encoded = nil }
                     return encoded
                 }
-                return try result?.get()
-            } catch H264EncoderError.frameDropped {
+                guard let result else { throw H264EncoderError.frameDropped }
+                let frame = try result.get()
+                emptyEncodes = 0
+                return frame
+            } catch H264EncoderError.frameDropped where !sevenInch && emptyEncodes < 2 {
+                emptyEncodes += 1
+                lastKeyframe = -.infinity
+                return nil
+            } catch H264EncoderError.frameDropped where sevenInch {
                 return nil
             } catch {
+                emptyEncodes = 0
+                lastKeyframe = -.infinity
                 encoder?.invalidate()
                 encoder = nil
                 lock.withLock { encoded = nil }
@@ -744,7 +844,9 @@ final class NinebotOutput {
         }
 
         private func fail(_ error: Error) {
-            let message = CWL("九号输出失败：{1}", [String(describing: error.localizedDescription)])
+            let message = (error as? NinebotSocketError)?.isAddressInUse == true
+                ? CWL("九号 UDP 5012 或 5013 仍被占用，请退出其他投屏应用后重试。")
+                : CWL("九号输出失败：{1}", [String(describing: error.localizedDescription)])
             onLog(message)
             report(message)
             close()

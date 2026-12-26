@@ -13,7 +13,7 @@ enum MotorcycleProfile: String, CaseIterable {
     case zontes150D
     case cfmoto450MT, cfmoto450NK, cfmoto675NK, cfmoto800NKAdvanced
 
-    case wuyangNWF150, storr500, vogeDS625X
+    case wuyangNWF150, storr500, vogeDS625X, wuyangNWZ150
 
     enum Transport { case easyConn, yunmo, thinkerRide, shouqu, erya, yadea, kove24, kove450RRH264, kove800XEY }
     var transport: Transport {
@@ -43,6 +43,7 @@ enum MotorcycleProfile: String, CaseIterable {
             .ns150gx25: "NS150GX（25 款）",
             .yadea5: "雅迪 5 寸",
             .wuyangNWG150: "五羊本田 NWG150",
+            .wuyangNWZ150: "五羊本田 NWZ150",
             .wuyangNWF150: "五羊本田 NWF150 智能扶手版",
             .storr500: "高金 STORR500 铁甲蛹", .vogeDS625X: "无极 DS625X（2026 款）",
             .nwt150Pro2025: "五羊本田 NWT150 Pro（2025 款）",
@@ -112,7 +113,7 @@ enum MotorcycleProfile: String, CaseIterable {
         if self == .zontes150D { return 800 }
         if [.benelli552X2024, .benelli552X2024Test2, .benelli552X2025, .benelli552X2026].contains(self) { return 800 }
         if self == .cfmoto800MTX { return 672 }
-        if self == .wuyangNWG150 || self == .nwt150Pro2025 { return 1024 }
+        if self == .wuyangNWG150 || self == .nwt150Pro2025 || self == .wuyangNWZ150 { return 1024 }
         if self == .ufr150vvl { return 800 }
         if self == .kove800XHard { return 592 }
         if self == .shouqu5JPEG || self == .yadea5 { return 800 }
@@ -129,7 +130,7 @@ enum MotorcycleProfile: String, CaseIterable {
         if self == .benelli552X2025 { return 368 }
         if [.benelli552X2024, .benelli552X2024Test2, .benelli552X2026].contains(self) { return 480 }
         if self == .cfmoto800MTX { return 1104 }
-        if self == .wuyangNWG150 { return 600 }
+        if self == .wuyangNWG150 || self == .wuyangNWZ150 { return 600 }
         if self == .nwt150Pro2025 { return 608 }
         if self == .ufr150vvl { return 384 }
         if self == .kove800XHard { return 800 }
@@ -196,6 +197,9 @@ enum MotorcycleProfile: String, CaseIterable {
         if self == .nwt150Pro2025 { return CWL("停车后打开仪表的手机互联页面，让 iPhone 连接仪表 Wi-Fi。结束五羊本田 App 的投屏后，启动 CarPlay。仪表 IP 可留空自动查找，或填写同网段内的实际 IP。") }
         if self == .wuyangNWG150 {
             return CWL("停车后打开仪表手机互联页面，让 iPhone 加入 NWG150- 开头的仪表 Wi-Fi，结束五羊本田 App 的投屏后，在这里启动 CarPlay。源画面为 1024×600，持续出画和延迟仍待实车复测。")
+        }
+        if self == .wuyangNWZ150 {
+            return CWL("停车后打开仪表手机互联页面，让 iPhone 加入仪表 Wi-Fi，结束五羊本田 App 的投屏后，在这里启动 CarPlay。此档沿用 NWG150 的 EasyConn/PXC 配置，初始画布 1024×600，实际尺寸由仪表协商。不同年款的仪表兼容性仍待验证。")
         }
         if self == .ufr150vvl {
             return CWL("加入仪表 Wi-Fi，打开仪表互联页面，再启动 CarPlay。")
@@ -271,7 +275,7 @@ enum MotorcycleProfile: String, CaseIterable {
             return .init(width: width, height: height, fps: 30, bitrate: 3_500_000,
                          label: title, discoversEasyConn: true, pxcVariant: .cfmoto800MTX)
         }
-        if self == .wuyangNWG150 {
+        if self == .wuyangNWG150 || self == .wuyangNWZ150 {
             return .init(width: width, height: height, fps: 30, bitrate: 4_000_000,
                          label: title, discoversEasyConn: true, pxcVariant: .ns150la,
                          acknowledgesChannelAuth: true, acknowledgesInstrumentLog: true,
@@ -326,7 +330,7 @@ enum MotorcycleProfile: String, CaseIterable {
             acknowledgesChannelAuth = true
         case .nwt150Pro2025:
             variant = .nwt150Pro2025; bitrate = 3_500_000
-            acknowledgesChannelAuth = false
+            acknowledgesChannelAuth = true
         default:
             variant = .standard; bitrate = 3_500_000
             acknowledgesChannelAuth = false

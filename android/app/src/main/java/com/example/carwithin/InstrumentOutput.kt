@@ -12,6 +12,9 @@ internal enum class InstrumentModel(val title: String, val profile: StreamProfil
     NINEBOT_FIVE("九号 5 寸", StreamProfile.defaults()),
     NINEBOT_SEVEN("九号 7 寸（实验）", StreamProfile.sevenInch()),
     BROWSER("局域网浏览器", null),
+    IMPORTED("外部车型预设", StreamProfile.defaults()),
+    VOGE_250RR("无极 250RR（实验）", StreamProfile.easyConn(800, 480, 30, 3500000, StreamProfile.Transport.VOGE_PXC)),
+    TAILING_SEVEN("台铃 7 寸（实验）", StreamProfile.easyConn(1024, 600, 30, 4000000, StreamProfile.Transport.TAILING_SEVEN)),
     TAILING("台铃 4.3 寸", StreamProfile.tailing43()),
     ZEEHO("极核 6.2 寸", StreamProfile.zeeho62()),
     ZEEHO_AE5I("极核 AE5i Pro 6.2 寸（实验）", StreamProfile.zeehoAe5i()),
@@ -39,18 +42,19 @@ internal enum class InstrumentModel(val title: String, val profile: StreamProfil
     CFMOTO_700MT("春风 700MT-ADV（实验）", StreamProfile.easyConn(1280, 720, 30, 3500000)),
     CFMOTO_800MT("春风 800MT（实验）", StreamProfile.easyConn(1280, 720, 30, 3500000)),
     CFMOTO_675SRR("春风 675SRR（实验）", StreamProfile.easyConn(1280, 720, 30, 3500000)),
-    CFMOTO_500SR("春风 500SR（实验）", StreamProfile.easyConn(800, 386, 25, 2500000)),
+    CFMOTO_500SR("春风 500SR（实验）", StreamProfile.easyConn(800, 386, 25, 2500000, StreamProfile.Transport.PXC_HEARTBEAT_TCP)),
     BENELLI_TRK("贝纳利 TRK 502/702/702X（实验）", StreamProfile.easyConn(1280, 720, 30, 3500000)),
     VOGE_DS800X("无极 DS800X（实验）", StreamProfile.easyConn(1280, 720, 30, 3500000)),
     VOGE_SR150C("无极 SR150C（实验）", StreamProfile.easyConn(480, 800, 30, 3500000)),
     ZONTES_368E("升仕 368E（实验）", StreamProfile.easyConn(1280, 720, 30, 3500000)),
-    ZONTES_368G("升仕 368G（实验）", StreamProfile.easyConn(1280, 720, 30, 3500000)),
+    ZONTES_368G("升仕 368G（实验）", StreamProfile.easyConn(1280, 720, 30, 3500000, StreamProfile.Transport.PXC_HEARTBEAT_TCP)),
     ZONTES_703RR("升仕 703RR（实验）", StreamProfile.easyConn(1280, 720, 30, 3500000)),
     QJ_SRT550("钱江 SRT550（实验）", StreamProfile.easyConn(1280, 720, 30, 3500000)),
     KOVE_450RR_HP("凯越 450RR 高性能版（实验）", StreamProfile.easyConn(800, 480, 30, 3500000)),
     WUYANG_NWT150_PRO_2025("五羊本田 NWT150 Pro 2025 款 7 寸（实验）",
         StreamProfile.easyConn(1024, 608, 30, 3500000, StreamProfile.Transport.NWT150_PRO_2025_TCP)),
     HONDA_NWG150("本田 NWG150 7 寸（实验）", StreamProfile.easyConn(1024, 608, 30, 4000000, StreamProfile.Transport.NS150LA_TCP)),
+    HONDA_NWZ150("五羊本田 NWZ150 7 寸（实验）", StreamProfile.easyConn(1024, 600, 30, 4000000, StreamProfile.Transport.NS150LA_TCP)),
     ZEEHO_AE3("极核 AE3 / AE3i 5 寸（实验）", StreamProfile.zeehoAe3()),
     KOVE_450R("凯越 450R（曼岛一代）（实验）", StreamProfile.kove450R(), byteCatBLE = false),
     CFMOTO_800MTX("春风 800MT-X（实验）", StreamProfile.easyConn(448, 736, 30, 3500000, StreamProfile.Transport.CFMOTO_800MTX_TCP)),
@@ -70,17 +74,46 @@ internal enum class InstrumentModel(val title: String, val profile: StreamProfil
         StreamProfile.easyConn(784,512,24,6000000,StreamProfile.Transport.RC401_TCP)),
     VOGE_SR250GT("无极 SR250GT 二代 Pro 7 寸（实验）",
         StreamProfile.easyConn(1024, 608, 30, 3500000, StreamProfile.Transport.VOGE_SR250GT_TCP)),
+    GAOKIN_STORR500("高金 STORR500 铁甲蛹（实验）",
+        StreamProfile.easyConn(480, 624, 30, 4500000, StreamProfile.Transport.STORR500_TCP)),
+    VOGE_DS625X_2026("无极 DS625X 2026 款（实验）",
+        StreamProfile.easyConn(800, 480, 25, 3500000, StreamProfile.Transport.QJ600RS_TCP)),
+    QJ_XIAO_600_2024("钱江骁 600 24 款（实验）",
+        StreamProfile.easyConn(800, 480, 25, 3500000, StreamProfile.Transport.QJ600RS_TCP)),
     ZXMOTO_500RR_2025("张雪 500RR 25 款（实验）", StreamProfile.zxmoto500rrProfile()),
-    ZXMOTO_500RR_2026("张雪 500RR 26 款（实验）", StreamProfile.zxmoto500rrProfile());
+    ZXMOTO_500RR_2026("张雪 500RR 26 款（实验）", StreamProfile.zxmoto500rrProfile()),
+    CFMOTO_450MT("春风 450MT MotoPlay（实验）",
+        StreamProfile.easyConn(800, 384, 30, 6000000, StreamProfile.Transport.PXC_LEGACY)),
+    CFMOTO_450NK("春风 450NK MotoPlay（实验）",
+        StreamProfile.easyConn(800, 400, 30, 6000000, StreamProfile.Transport.PXC_LEGACY)),
+    CFMOTO_675NK("春风 675NK MotoPlay（实验）",
+        StreamProfile.easyConn(800, 400, 30, 6000000, StreamProfile.Transport.PXC_LEGACY)),
+    CFMOTO_800NK_ADVANCED("春风 800NK Advanced MotoPlay（实验）",
+        StreamProfile.easyConn(720, 712, 30, 6000000, StreamProfile.Transport.PXC_NK_ADVANCED)),
+    BENELLI_552X_2024_TEST2("贝纳利 552X 24 款测试 2（实验）",
+        StreamProfile.easyConn(800, 480, 30, 6000000, StreamProfile.Transport.PXC_LEGACY)),
+    BENELLI_552X_2025("贝纳利 552X 25 款（实验）",
+        StreamProfile.easyConn(800, 368, 30, 6000000, StreamProfile.Transport.PXC_552X_25)),
+    BENELLI_552X_2026("贝纳利 552X 26 款（实验）",
+        StreamProfile.easyConn(800, 480, 30, 6000000, StreamProfile.Transport.PXC_LEGACY));
 
     val isInstrument get() = profile != null
     val isShouqu get() = this == SHOUQU_43 || this == SHOUQU_FIVE || this == SHOUQU_FIVE_JPEG || this == SHOUQU_62
-    val usesNamedAp get() = isShouqu || this == ZXMOTO_820R || name.startsWith("CFMOTO_") || name.startsWith("HONDA_") || this == ZONGSHEN_RT150E || this == ZONGSHEN_RT250
+    val usesNamedAp get() = profile?.isZeeho() == true || isShouqu || this == ZXMOTO_820R || (name.startsWith("CFMOTO_") && !preferGateway) || name.startsWith("HONDA_") || this == ZONGSHEN_RT150E || this == ZONGSHEN_RT250
     val usesThinkerRide get() = profile?.transport() == StreamProfile.Transport.THINKERRIDE_TCP
     val usesEasyConnBle get() = profile?.easyConnBle() == true
     val is500rr get() = profile?.zxmoto500rr() == true
-    val supportsAp get() = apGateway != null || usesNamedAp || usesThinkerRide
-    val apGateway get() = if (this == HONDA_NWF150) "192.168.0.1" else when (profile?.transport()) {
+    val preferGateway get() = this == VOGE_250RR || profile?.legacyPxc() == true || is500rr || this == GAOKIN_STORR500 || this == VOGE_DS625X_2026
+    val usesManualGateway get() = preferGateway || this == HAOJUE_UFR150_VVL ||
+        this == QJ_SAI_600_RS || this == KOVE_800X_TRAVEL_2023
+    val supportsAp get() = supportsPeer && !p2pOnly
+    val apGateway get() = when (this) {
+        HONDA_NWF150 -> "192.168.0.1"
+        VOGE_DS625X_2026 -> "192.168.13.1"
+        BENELLI_552X_2024_TEST2, BENELLI_552X_2025, BENELLI_552X_2026 -> "192.168.0.1"
+        else -> defaultGateway
+    }
+    private val defaultGateway get() = when (profile?.transport()) {
         StreamProfile.Transport.ZXMOTO_500RR_TCP -> if (this == ZXMOTO_500RR_2025) "192.168.13.1" else "192.168.21.1"
         StreamProfile.Transport.YUNMO_TCP -> "192.168.4.1"
         StreamProfile.Transport.KOVE_450RR_TCP, StreamProfile.Transport.KOVE_800X_EY_TCP,
@@ -94,7 +127,7 @@ internal enum class InstrumentModel(val title: String, val profile: StreamProfil
     fun matches(name: String?) = when (this) {
         NINEBOT_FIVE -> DeviceCatalog.ninebotFiveCandidate(name)
         NINEBOT_SEVEN -> name?.matches(Regex("DIRECT-[A-Za-z0-9]{8}")) == true
-        TAILING -> DeviceCatalog.tailingCandidate(name)
+        TAILING, TAILING_SEVEN -> DeviceCatalog.tailingCandidate(name)
         ZEEHO, ZEEHO_AE5I, ZEEHO_AE4I, ZEEHO_AE3, ZEEHO_AE6, ZEEHO_SEPLUS, ZEEHO_AE2, QJ_SAISA_450 ->
             DeviceCatalog.zeehoCandidate(name)
         QJ_SAISA_550_ES -> DeviceCatalog.qj550EsCandidate(name)
@@ -106,8 +139,12 @@ internal enum class InstrumentModel(val title: String, val profile: StreamProfil
         HONDA_NS150LA, HONDA_NS150GX -> name?.startsWith("DIRECT-go-SDH-", ignoreCase = true) == true
         HONDA_NS125LA -> name?.startsWith("DIRECT-LA-", ignoreCase = true) == true
         HONDA_NWG150 -> name?.matches(Regex("(?i)(?:DIRECT-go-)?NWG150-[A-Za-z0-9]{6}")) == true
-        VOGE_SR250GT -> name?.matches(Regex("(?i)(?:DIRECT-)?VOGE-[0-9A-F]{4}")) == true
-        ZONGSHEN_RC401, ZXMOTO_500RR_2025, ZXMOTO_500RR_2026 -> false
+        HONDA_NWZ150 -> name?.matches(Regex("(?i)(?:DIRECT-go-)?NWZ150-[A-Za-z0-9]{6}")) == true
+        VOGE_250RR, VOGE_SR250GT -> name?.matches(Regex("(?i)(?:DIRECT-)?VOGE-[0-9A-F]{4}")) == true
+        QJ_XIAO_600_2024 -> name?.matches(Regex("(?i)(?:DIRECT-)?qj-5G-[0-9a-f]{4}")) == true
+        CFMOTO_450MT, CFMOTO_450NK, CFMOTO_675NK, CFMOTO_800NK_ADVANCED,
+        BENELLI_552X_2024_TEST2, BENELLI_552X_2025, BENELLI_552X_2026,
+        GAOKIN_STORR500, VOGE_DS625X_2026, ZONGSHEN_RC401, ZXMOTO_500RR_2025, ZXMOTO_500RR_2026 -> false
         ZONGSHEN_RT250 -> name?.matches(Regex("(?i)(?:DIRECT-)?(?:ZS|CYCLONE|RT250)[-_].+")) == true
         ZONGSHEN_RT150E -> name?.startsWith("ZS_", ignoreCase = true) == true
         CFMOTO_5, CFMOTO_62, CFMOTO_700MT, CFMOTO_800MT, CFMOTO_800MTX, CFMOTO_675SRR, CFMOTO_500SR ->
@@ -115,12 +152,13 @@ internal enum class InstrumentModel(val title: String, val profile: StreamProfil
         BENELLI_TRK, BENELLI_552X_2024, VOGE_DS800X, VOGE_SR150C, ZONTES_150D, ZONTES_368E, ZONTES_368G, ZONTES_703RR, QJ_SRT550, KOVE_450RR_HP, KOVE_450RR_MAN_ISLAND_1, KOVE_450R_2024 -> false
         ZXMOTO_820R -> name?.matches(Regex("(?i)(?:iteAP|ZXMOTO-[A-Za-z0-9-]+)")) == true
         HAOJUE_UFR150_VVL, QJ_SAI_600_RS, KOVE_800X_TRAVEL_2023 -> false
+        IMPORTED -> !name.isNullOrBlank()
         BROWSER, WUYANG_NWT150_PRO_2025 -> false
         else -> DeviceCatalog.ninebotCandidate(name)
     }
 
     fun matchesP2p(name: String?, showAll: Boolean): Boolean =
-        isInstrument && !is500rr && this != ZONGSHEN_RC401 && !name.isNullOrBlank() && (showAll || matches(name))
+        supportsPeer && !name.isNullOrBlank() && (showAll || matches(name))
 }
 
 /** The decoder owns its input bitmap. Copy once only for an active instrument output. */
@@ -243,11 +281,14 @@ internal class InstrumentOutput(
     preview: VideoPreview?,
     displayArea: OutputDisplayArea,
     thinkerRideBle: ThinkerRideBle? = null,
+    onGeometry: (Int, Int) -> Unit,
     onStatus: (String) -> Unit,
     onLog: (String) -> Unit,
     onFinished: (String?) -> Unit,
     onAcknowledged: (Long) -> Unit,
     onTransportLost: (String) -> Unit,
+    imported: VehicleProfile? = null,
+    onInput: (Boolean, ByteArray) -> Unit = { _, _ -> },
 ) {
     private val session = MirrorSession(context, route, null, false, profile, preview?.source(profile, displayArea), object : MirrorSession.Listener {
         override fun log(message: String) {
@@ -256,14 +297,19 @@ internal class InstrumentOutput(
                 !message.startsWith("节奏：") && !message.startsWith("RTCP #") &&
                 !message.startsWith("KCP待确认")) onLog(message)
         }
+        override fun geometry(width: Int, height: Int) = onGeometry(width, height)
         override fun stats(message: String) = onStatus(message)
         override fun finished() = onFinished(null)
         override fun finished(reason: String?) = onFinished(reason)
+        override fun input(button: Boolean, payload: ByteArray) = onInput(button, payload)
         override fun acknowledged(elapsed: Long) = onAcknowledged(elapsed)
         override fun transportLost(reason: String) = onTransportLost(reason)
     }, thinkerRideBle)
 
+    init { session.externalProfile(imported) }
+
     fun run() = session.run()
+    fun restorePage() = session.restorePage()
     fun stop() = session.stop()
 
     companion object {

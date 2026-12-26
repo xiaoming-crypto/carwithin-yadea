@@ -28,7 +28,8 @@ final class ZeehoOutput {
                videoMode: ZeehoVideoMode = .transcode, sourceSize: InstrumentFrameSize? = nil,
                phone: TailingPhoneInfo, onState: @escaping (String) -> Void,
                onLog: @escaping (String) -> Void, onInput: ((ZeehoInputEvent) -> Void)? = nil,
-               requestKeyframe: @escaping () -> Void) {
+               requestKeyframe: @escaping () -> Void,
+               onConnectionChanged: @escaping (Bool) -> Void = { _ in }) {
         stop()
         // 自动档按像素数放大码率（2048×968 是旧款 1024×480 的 4 倍，再留余量给文字边缘），
         // 手动档直接采用用户选的 Mbit/s；上限 24 Mbit/s 是为了压住帧率抖动。
@@ -48,7 +49,7 @@ final class ZeehoOutput {
         let overlay = bmsImage, configuration = bmsConfiguration
         queue.async {
             next.setBMSOverlay(overlay, configuration: configuration)
-            next.start()
+            next.start(onConnectionChanged: onConnectionChanged)
         }
     }
 
@@ -157,12 +158,13 @@ final class ZeehoOutput {
             }
         }
 
-        func start() {
+        func start(onConnectionChanged: @escaping (Bool) -> Void) {
             report(CWL("正在连接极核仪表…"))
             DispatchQueue.global(qos: .userInitiated).async { [self] in
                 do {
                     let size = try connection.start()
                     guard active else { return }
+                    onConnectionChanged(true)
                     report("仪表已连接 · \(size)，等待 CarPlay 画面…")
                     if isRelaying, sourceSize != size {
                         lock.withLock { usesRelay = false }
@@ -219,6 +221,9 @@ final class ZeehoOutput {
                     if active {
                         onLog(CWL("极核输出失败：{1}", [String(describing: error.localizedDescription)]))
                         report(CWL("极核连接失败：{1}", [String(describing: error.localizedDescription)]))
+                        if (error as? TailingError)?.isTransportInterruption == true {
+                            onConnectionChanged(false)
+                        }
                     }
                 }
                 connection.close()

@@ -112,6 +112,7 @@ internal class LanPreviewServer(
                     requestKeyframe()
                     while (!server.isClosed && !viewer.closed) {
                         val packet = viewer.packets.poll(6, TimeUnit.SECONDS) ?: break
+                        if (viewer.closed || packet.isEmpty()) break
                         output.write(packet)
                         output.flush()
                     }
@@ -213,12 +214,29 @@ internal class LanPreviewServer(
             <script>
             const screenView=document.querySelector('#screen'), video=document.querySelector('video'), jpeg=document.querySelector('img');
             let pointer=null, chain=Promise.resolve(), moved=0;
+            // Use the newest continuous MSE range. Seek only on startup, gaps or a large backlog.
+            function chaseLive(v,ranges,first){
+              if(!ranges.length||document.hidden)return;
+              const i=ranges.length-1,start=ranges.start(i),end=ranges.end(i);
+              const lag=end-v.currentTime;
+              const jump=first||lag>2||v.currentTime<start-0.05||lag< -0.05;
+              if(jump&&!v.seeking)v.currentTime=Math.max(start,end-0.2);
+              const rate=jump?1:lag>0.8?1.5:lag>0.3?1.15:1;
+              if(v.playbackRate!==rate)v.playbackRate=rate;
+            }
             async function playAvc(){
               if(!window.MediaSource||!window.fetch||!window.ReadableStream)throw Error('MSE unavailable');
               const controller=new AbortController(), media=new MediaSource();
               const url=URL.createObjectURL(media);
               const opened=new Promise(resolve=>media.addEventListener('sourceopen',resolve,{once:true}));
               const deadline=setTimeout(()=>controller.abort(),7000);
+              let watchdog, lastTime=-1, lastProgress=performance.now();
+              const failStream=()=>controller.abort();
+              video.addEventListener('error',failStream);
+              const aborted=new Promise((_,reject)=>controller.signal.addEventListener('abort',
+                ()=>reject(Error('AVC stalled')),{once:true}));
+              aborted.catch(()=>{}); // A fetch can fail before the first race is attached.
+              // A decoder may never fire updateend or resolve play() after a stream change.
               video.hidden=false; video.src=url;
               try{
                 const response=await fetch('avc',{signal:controller.signal});
@@ -235,33 +253,68 @@ internal class LanPreviewServer(
                 if(!/^[0-9a-f]{6}$/.test(codec))throw Error('Invalid codec');
                 const mime='video/mp4; codecs="avc1.'+codec+'"';
                 if(!MediaSource.isTypeSupported(mime))throw Error('Unsupported codec');
-                await Promise.race([opened,new Promise((_,reject)=>controller.signal.addEventListener('abort',()=>reject(Error('timeout')),{once:true}))]);
+                await Promise.race([opened,aborted]);
                 const sb=media.addSourceBuffer(mime);
                 const update=action=>new Promise((resolve,reject)=>{
-                  const cleanup=()=>{sb.removeEventListener('updateend',done);sb.removeEventListener('error',fail);};
-                  const done=()=>{cleanup();resolve();},fail=()=>{cleanup();reject(Error('MSE append failed'));};
-                  sb.addEventListener('updateend',done);sb.addEventListener('error',fail);
+                  if(controller.signal.aborted){reject(Error('AVC stalled'));return;}
+                  const cleanup=()=>{sb.removeEventListener('updateend',done);sb.removeEventListener('error',fail);controller.signal.removeEventListener('abort',fail);};
+                  const done=()=>{cleanup();resolve();},fail=()=>{cleanup();reject(Error('AVC stalled'));};
+                  sb.addEventListener('updateend',done);sb.addEventListener('error',fail);controller.signal.addEventListener('abort',fail);
                   try{action();}catch(e){cleanup();reject(e);}
                 });
                 let bytes=prefix.subarray(6), playing=false;
                 for(;;){
                   if(bytes.length)await update(()=>sb.appendBuffer(bytes));
                   if(sb.buffered.length){
-                    const start=sb.buffered.start(0), end=sb.buffered.end(sb.buffered.length-1);
-                    if(!playing||end-video.currentTime>0.9)video.currentTime=Math.max(start,end-0.2);
-                    if(!playing){playing=true;clearTimeout(deadline);await video.play();}
+                    const start=sb.buffered.start(0);
+                    chaseLive(video,sb.buffered,!playing);
+                    if(!playing){
+                      await Promise.race([video.play(),aborted]);
+                      playing=true;clearTimeout(deadline);
+                      watchdog=setInterval(()=>{
+                        const now=performance.now();
+                        if(document.hidden||video.currentTime!==lastTime){
+                          lastTime=video.currentTime;lastProgress=now;
+                        }else if(now-lastProgress>3000)failStream();
+                      },500);
+                    }
                     if(video.currentTime-start>8)await update(()=>sb.remove(start,video.currentTime-3));
                   }
                   const chunk=await reader.read();
                   if(chunk.done)throw Error('AVC ended');
                   bytes=chunk.value;
                 }
+              }catch(error){
+                if(controller.signal.aborted)throw Error('AVC stalled');
+                throw error;
               }finally{
-                clearTimeout(deadline);controller.abort();video.removeAttribute('src');video.load();
+                video.removeEventListener('error',failStream);
+                clearInterval(watchdog);clearTimeout(deadline);controller.abort();
+                video.playbackRate=1;video.removeAttribute('src');video.load();
                 URL.revokeObjectURL(url);video.hidden=true;
               }
             }
-            playAvc().catch(()=>{jpeg.src='video';jpeg.hidden=false;});
+            // A new SPS/size ends the previous fragmented MP4 stream. Reopen it before falling back.
+            async function followCanvas(){
+              let failures=0;
+              while(failures<3){
+                if(document.hidden)await new Promise(resolve=>{
+                  const resume=()=>{if(!document.hidden){
+                    document.removeEventListener('visibilitychange',resume);resolve();
+                  }};
+                  document.addEventListener('visibilitychange',resume);
+                });
+                const began=performance.now();
+                try{await playAvc();}catch(error){
+                  if(error.message!=='AVC stalled'&&error.message!=='AVC ended'&&error.message!=='Missing codec'&&!(error instanceof TypeError))break;
+                  if(document.hidden)continue;
+                  failures=performance.now()-began>10000?1:failures+1;
+                  await new Promise(resolve=>setTimeout(resolve,250*failures));
+                }
+              }
+              jpeg.src='video';jpeg.hidden=false;
+            }
+            followCanvas();
             const sound=document.querySelector('#sound'), AudioCtor=window.AudioContext||window.webkitAudioContext;
             sound.hidden=!__SOUND__||!AudioCtor;
             let audioSession=null;
@@ -323,13 +376,15 @@ internal class LanPreviewServer(
             }
             refreshBattery();
             let id=Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2);
-            try {id=localStorage.getItem('carwithin-screen')||id;localStorage.setItem('carwithin-screen',id);} catch(e){}
+            try {id=sessionStorage.getItem('carwithin-screen')||id;sessionStorage.setItem('carwithin-screen',id);} catch(e){}
             const fullscreen=document.querySelector('#fullscreen');
             fullscreen.hidden=!document.documentElement.requestFullscreen;
             fullscreen.onclick=()=>{const change=document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();if(change)change.catch(()=>{});};
             document.addEventListener('fullscreenchange',()=>{fullscreen.textContent=document.fullscreenElement?'退出全屏':'全屏';});
-            let resizeTimer; function report(){fetch('screen?'+[id,innerWidth,innerHeight].join(','),{method:'POST'}).catch(()=>{});}
-            addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(report,300);}); report();
+            let resizeTimer; function report(){if(document.hidden)return;fetch('screen?'+[id,innerWidth,innerHeight].join(','),{method:'POST'}).catch(()=>{});}
+            addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(report,300);});
+            addEventListener('pageshow',report);document.addEventListener('visibilitychange',report);
+            setInterval(report,5000);report();
             function point(e){
               const r=screenView.getBoundingClientRect();
               const [width,height]=pictureSize();
