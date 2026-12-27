@@ -33,6 +33,9 @@ class ConnectionGuideTest {
             if (model == BROWSER || model.usesEasyConnBle || model == ZONGSHEN_RC401) {
                 assertFalse(model.supportsAp || model.supportsPeer || model.hasInstrumentQr)
                 assertFalse(model.matchesP2p("unknown", true))
+            } else if (model.apOnly) {
+                assertTrue(model.supportsAp)
+                assertFalse(model.supportsPeer || model.matchesP2p("SmartWF-DEMO", true))
             } else if (!model.p2pOnly) {
                 assertTrue(model.supportsAp && model.supportsPeer)
             }

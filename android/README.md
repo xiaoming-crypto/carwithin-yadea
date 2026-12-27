@@ -5,19 +5,45 @@
 CarWithin 在同一台 Android 手机上接收系统 CarLife 画面，支持手机预览、触控回传和 Wi-Fi Direct 仪表投屏。
 
 
-## Android 1.2.1
+## 1.4.0 更新
+
+- 「设置 → 诊断与实验 → 连接日志」可复制诊断摘要，查看仪表连接、握手、CarLife 首帧、仪表反馈和画面提交进度，以及媒体和导航最近的输出设备类型。画面已提交时仍需查看实车屏幕。修正部分车型报错时误报其他品牌的问题。
+- 手动和自动检查更新都优先查询 GitHub。超过 5 秒并行查询夸克安卓目录，网络请求提前失败时立即尝试备用渠道。整次检查最多等待 12 秒。
+- 手动检查可先显示夸克目录中的版本，随后在同一页显示 GitHub 发布说明。两边版本号和构建号都相同时保留夸克备用下载。网盘仅提供外部链接，可能需要登录。应用内安装仍需通过原有校验。
+- 自动检查只在首页空闲时提醒。GitHub 网络失败或超时后，夸克有更高且未忽略的构建才会提示。两个渠道都无法访问时保持静默。
+
+- [三阳哈士奇 150（26 款，实验）](https://github.com/xmz28/CarWithin/pull/401) 使用 800×352 画面。打开仪表互联页，读取二维码，在系统 Wi-Fi 连接自己的 SmartWF- 热点，再回到应用确认。
+- [力刻戈壁 250（实验）](https://github.com/xmz28/CarWithin/pull/405) 首次使用前退出 MotoFUN，打开仪表手机互联页，在「输出设置」扫描 P2P 并选中自己的 EASYCONN_5G- 设备。连上后再启动 CarLife。
+- [全屏菜单](https://github.com/xmz28/CarWithin/pull/371) 可从屏幕右边缘中部向左滑出，可退出全屏、切换悬浮窗或停止 CarLife。
+- 小牛 NX 风速 Pro 实验档参考 [#326](https://github.com/xmz28/CarWithin/pull/326)，使用 800×480 H.264 视频。需先能接入车辆投屏网络。预设不提供热点密码、蓝牙唤醒或原厂账号配对。若名称未被识别，请先核实设备完整名称和地址，再手动选择对应的 P2P 设备。
+- 无极 SR250GT 二代 Pro 7 寸可停播后在「设置 → 显示区域」选择「避让左侧和底部指示灯」并应用。按实车需要微调边距，原车告警继续显示。「恢复默认」可还原。
+- 高德完整地图增加独立百度 CarLife+ 显示屏识别。系统未开放显示屏或限制其他应用启动时，诊断日志会提示原因。
+
+- 春风 800MT-X 单独记忆画布分辨率。停播后在「设置 → 导航 → 画布分辨率」可试用 448×736 原生竖屏。默认仍为 672×1104 流畅档。若组件不支持原生尺寸或文字显示不合适，可切回流畅档。
+- 开启高德完整地图后，首页按钮下方会提示查找进度或无法跨屏启动的原因。
+
+## 导入预设与分享日志
 
 停播后打开「设置 → 车型预设」，从文件、GitHub 链接、相机或二维码图片导入。确认来源、车型和版本后保存。在「输出设置」扫描 AP，选择自己的仪表，按预设提示输入密码并在系统中确认连接。可先用动态测试图检查出画。
 
 「设置 → 诊断与实验」可复制当前列表或导出全部留存日志。分享前请检查设备名和地址。
 
+## 1.3.0 更新
+
+- CarLife 已启动但解码输入短暂超时时，应用会保留仪表连接并尝试重建解码器、请求关键帧。持续超时仍可能停播。
+- OPPO Car+ 保留非 16∶9 画面比例。极核兼容握手中的额外零字节，优化 1024×484 输出。
+
+- 光阳 H150（25 款，实验）复用 EasyConn 1600×700 档，选择与仪表对应的 EASYCONN_5G- 网络，参考 [#373](https://github.com/xmz28/CarWithin/pull/373) 的实车报告。
+- 三阳巡弋 250（26 款，7 寸，实验）在系统 Wi-Fi 中加入仪表 SmartWF- 热点，返回 CarWithin 确认当前热点。Yunmo JPEG 800×352。在没有默认路由时，只对名称匹配且地址在同一网段的热点尝试实测地址 192.168.4.1。参考 [#378](https://github.com/xmz28/CarWithin/pull/378)。
+- 扫描 AP 只发现设备，停播时释放应用内申请的仪表热点连接。部分手机在投屏期间仍可能发生 Wi-Fi 切换。
+
 ## 下载与安装
 
-当前公开版本为 **1.2.1（构建 13）**。下载 APK 后在手机上打开并按系统提示安装。最低安装目标为 Android 8.0（API 26）。同机 CarLife 可使用 OPPO Car+、小米 CarWith、vivo Jovi InCar 或独立百度 CarLife+。此前在 Redmi K30 5G（Android 13）搭配独立百度 CarLife+ 8.9.5 和普通九号五寸仪表验证出画、音乐有声和停止后恢复。其他宿主与机型组合请按实际设备验证。 [下载 APK](https://github.com/xmz28/CarWithin/releases/download/android-v1.2.1/CarWithin-Android-1.2.1.apk) · [发布说明](https://github.com/xmz28/CarWithin/releases/tag/android-v1.2.1)
+当前公开版本为 **1.4.0（构建 15）**。下载 APK 后在手机上打开并按系统提示安装。最低安装目标为 Android 8.0（API 26）。同机 CarLife 可使用 OPPO Car+、小米 CarWith、vivo Jovi InCar 或独立百度 CarLife+。此前在 Redmi K30 5G（Android 13）搭配独立百度 CarLife+ 8.9.5 和普通九号五寸仪表验证出画、音乐有声和停止后恢复。其他宿主与机型组合请按实际设备验证。 [下载 APK](https://github.com/xmz28/CarWithin/releases/download/android-v1.4.0/CarWithin-Android-1.4.0.apk) · [发布说明](https://github.com/xmz28/CarWithin/releases/tag/android-v1.4.0)
 
-已安装公开版的用户可从「设置 → 关于 → 检查更新」升级，也可以下载本页 APK 覆盖安装。应用支持检查独立 Android Release 和含 Android 清单的双端 Release。点「下载 APK」会打开浏览器，再由 Android 确认安装。
+已安装公开版的用户可从「设置 → 关于 → 检查更新」升级，也可以下载本页 APK 覆盖安装。应用支持检查独立 Android Release 和含 Android 清单的双端 Release。点「下载并安装」后，应用会校验安装包，再由 Android 确认安装。夸克入口会跳转到外部下载页面。
 
-本版优化仪表与浏览器的画面比例。可从「设置 → 反馈与建议」填写问卷，请在补充说明中注明 Android 版本、手机型号、车联组件和仪表固件。
+可从「设置 → 反馈与建议」填写问卷，请在补充说明中注明 Android 版本、手机型号、车联组件和仪表固件。
 
 ## 开始使用
 
@@ -28,11 +54,11 @@ CarWithin 在同一台 Android 手机上接收系统 CarLife 画面，支持手�
 
 首次打开应用后，也可以长按桌面 CarWithin 图标，选择「启动 CarLife」或「停止 CarLife」。
 
-「设置 → 画面与声音 → 请求帧率」（开发版）可选 20、30 或 60 FPS，用于本机 CarLife。实际帧率取决于手机和仪表。其他仪表沿用各自的投屏预设。
+「设置 → 画面与声音 → 请求帧率」可选 20、30 或 60 FPS，用于本机 CarLife。实际帧率取决于手机和仪表。其他仪表沿用各自的投屏预设。
 
-在开发版「设置 → 画面与声音 → 显示区域」可以按仪表型号调整四边留白、预览并恢复默认。
+在「设置 → 画面与声音 → 显示区域」可以按仪表型号调整四边留白、预览并恢复默认。
 
-### 仪表连接与排障（开发版，尚未发布）
+### 仪表连接与排障
 
 先停车操作。需要看手机预览时，可直接启动本机 CarLife。投到仪表还要连接车辆。首页会区分手机收到画面、网络已连接和仪表有回应，实际出画以仪表为准。
 
@@ -52,7 +78,7 @@ CarWithin 在同一台 Android 手机上接收系统 CarLife 画面，支持手�
 
 **切换预设时**，先停止 CarLife 或动态测试图，再点「当前输出」。换档会结束旧仪表会话，保留配对记录。原厂应用或系统建立的 P2P 组不会随换档删除。若要连另一辆车且系统仍保留旧组，请先在系统断开旧连接。
 
-### 开发版新增功能（尚未发布）
+### 画面、声音与连接设置
 
 #### 从手机到浏览器
 
@@ -93,7 +119,7 @@ CarWithin 在同一台 Android 手机上接收系统 CarLife 画面，支持手�
 - 新增达锂 / 百衡（D2、81、A5）和天邦达保护板只读实验档。电池读取默认关闭。选择新设备后，先与原厂应用核对读数，再点「读数正确，保存设备」。嘉佰达与天邦达可能共用 FF00，请按实际板型选择。
 - 浏览器 H.264 播放会根据积压量临时加速，落后较多时跳到最新连续画面。解码停滞会重连请求关键帧，连续失败后回退 JPEG。
 
-### 开发版仪表适配（尚未发布）
+### 实验仪表连接说明
 
 请停车操作，先退出原厂投屏应用。以下实验档已用 Android 手机和模拟仪表验证协议流程，实车表现仍待确认。
 
@@ -139,7 +165,7 @@ BMS 继续仅读取数据。1.0.10 完善部分设备的保护、告警及 MOS �
 
 如果 P2P 已连接但仪表没有回应，保持 CarLife 运行，到九号出行开启投屏导航。5 寸可切回 CarWithin，4.3 寸和 7 寸可尝试让九号出行留在后台。如果提示端口被占用，先停止其他投屏，再启动 CarWithin。需要自动唤醒或仍然没有画面时，可尝试以下流程。
 
-1. 停止投屏，确认九号尺寸，退出九号出行，开启蓝牙。在「设置 → 车辆配对」中扫描并核对自己的车辆。开发版也可从首页的无画面提示进入。
+1. 停止投屏，确认九号尺寸，退出九号出行，开启蓝牙。在「设置 → 车辆配对」中扫描并核对自己的车辆。也可从首页的无画面提示进入。
 2. 等到 App 提示「车机已就绪」，再短按一次 P 键。
 3. 回首页启动本机 CarLife。仪表进入导航后，首次需要扫描并选择本车的 P2P 仪表。后续启动会尝试自动唤醒并使用已关联的仪表。若仪表已经连接，可在停止 CarLife 后手动关联。
 4. 若切回九号出行后车辆密钥失效，可使用「重新配对（按 P 键）」。
@@ -165,7 +191,7 @@ BMS 继续仅读取数据。1.0.10 完善部分设备的保护、告警及 MOS �
 
 ## 从源码构建
 
-复现公开 APK 时，从 `android-v1.2.1` 标签取得源码，再用 Android Studio 打开其中的 `android/`。需要 JDK 21 和 Android SDK 37。首次构建由 Gradle Wrapper 下载对应版本和依赖。 [对应源码](https://github.com/xmz28/CarWithin/tree/android-v1.2.1/android) · [源码 ZIP](https://github.com/xmz28/CarWithin/releases/download/android-v1.2.1/CarWithin-Android-1.2.1-source.zip)
+复现公开 APK 时，从 `android-v1.4.0` 标签取得源码，再用 Android Studio 打开其中的 `android/`。需要 JDK 21 和 Android SDK 37。首次构建由 Gradle Wrapper 下载对应版本和依赖。 [对应源码](https://github.com/xmz28/CarWithin/tree/android-v1.4.0/android) · [源码 ZIP](https://github.com/xmz28/CarWithin/releases/download/android-v1.4.0/CarWithin-Android-1.4.0-source.zip)
 
 ```powershell
 .\gradlew.bat testDebugUnitTest lintDebug assembleDebug
@@ -173,4 +199,4 @@ BMS 继续仅读取数据。1.0.10 完善部分设备的保护、告警及 MOS �
 
 Linux 或 macOS 使用 ./gradlew，参数相同。Debug APK 位于 app/build/outputs/apk/debug/。正式发行包使用发布者自己的发行签名；应用版本和构建号定义在 app/build.gradle.kts。
 
-代码按仓库的 [AGPL-3.0](../LICENSE) 发布。复用模块和第三方文本见 [Android 第三方声明](https://github.com/xmz28/CarWithin/blob/android-v1.2.1/android/THIRD_PARTY_NOTICES.md)。
+代码按仓库的 [AGPL-3.0](../LICENSE) 发布。复用模块和第三方文本见 [Android 第三方声明](https://github.com/xmz28/CarWithin/blob/android-v1.4.0/android/THIRD_PARTY_NOTICES.md)。

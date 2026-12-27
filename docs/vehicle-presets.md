@@ -110,7 +110,7 @@ python3 -m json.tool mybrand.model.cwprofile
 | `configurations` | 可省略，最多 4 个已知 WPA2 个人版配置。每项的 `label` 唯一，最长 60 个 UTF-8 字节。`password` 为 8–63 个可打印 ASCII 字符。 |
 | `ssid`、`bssid` | 配置项内可选。完整 SSID 必须以声明前缀开头。BSSID 为冒号分隔的六段十六进制。提供两项时必须同时匹配。 |
 
-Android 扫描 AP 后，对匹配 `ssidPrefix` 的热点可弹出连接框：用户输入密码（可参考 `passwordHint` 提示）或选择显式已知配置后，在 Android 10 及以上可通过 `WifiNetworkSpecifier` 发起应用内局部旁路 Wi-Fi 连接（需在系统弹窗中允许，不切换手机默认上网网络）；也可选择保存到系统 Wi-Fi（Android 11+）或打开系统 Wi-Fi 手动连接后返回应用点「使用当前热点」。不要将蓝牙 MAC 当成 Wi-Fi BSSID。配置不会自动轮试，也不支持脚本或密码推导表达式。
+Android 扫描 AP 后，对匹配 `ssidPrefix` 的热点可弹出连接框：用户输入密码（可参考 `passwordHint` 提示）或选择显式已知配置后，在 Android 10 及以上可通过 `WifiNetworkSpecifier` 发起应用内局部旁路 Wi-Fi 连接（需在系统弹窗中允许。仅将仪表连接用于投屏 socket，部分手机仍可能切换 Wi-Fi）；也可选择保存到系统 Wi-Fi（Android 11+）或打开系统 Wi-Fi 手动连接后返回应用点「使用当前热点」。扫描只列出候选，选择连接或开启记住密码后启动 CarLife 才会申请网络。停止投屏时释放应用内申请的连接。系统保存的 Wi-Fi 由系统管理，如不再使用，可在系统 Wi-Fi 设置中关闭自动连接或忽略该网络。不要将蓝牙 MAC 当成 Wi-Fi BSSID。配置不会自动轮试，也不支持脚本或密码推导表达式。
 
 **发布前检查**　文件中的固定密码是明文，导入后也随预设保存。公开示例只能使用模拟数据。私人密码和真实设备标识不要放进公共仓库、发布附件或截图，建议采用 `qr` 或系统已保存网络。
 

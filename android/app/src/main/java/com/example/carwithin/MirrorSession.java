@@ -16,6 +16,9 @@ public final class MirrorSession {
         void log(String message);
         void stats(String message);
         default void geometry(int width, int height) {}
+        default void negotiated() {}
+        default void peerRequestedFrame() {}
+        default void firstSubmission() {}
         void finished();
         default void finished(String reason) { finished(); }
         default void input(boolean button, byte[] payload) {}
@@ -62,6 +65,7 @@ public final class MirrorSession {
     private volatile TailingConnection tailing;
     private volatile YunmoConnection yunmo;
     private volatile ZxmotoConnection zxmoto;
+    private volatile NiuConnection niuConnection;
     private volatile Kove450RRConnection kove450RR;
     private volatile ThinkerRideConnection thinkerRide;
     private volatile ShouquConnection shouqu;
@@ -106,6 +110,8 @@ public final class MirrorSession {
         LockSupport.unpark(jpegSender);
         ShouquConnection shouquSession=shouqu;
         if(shouquSession!=null)shouquSession.close();
+        NiuConnection nx = niuConnection;
+        if (nx != null) nx.close();
         Kove450RRConnection koveSession = kove450RR;
         if (koveSession != null) koveSession.close();
         ZxmotoConnection zxSession=zxmoto;
@@ -159,7 +165,10 @@ public final class MirrorSession {
                     listener.log(message); return kotlin.Unit.INSTANCE;
                 }) : null;
         vogeServer=voge;
-        boolean tcp = external != null || t7 != null || voge != null || zeeho || kove != null || thinker != null || sq != null || zx != null;
+        NiuConnection nx = profile.transport()==StreamProfile.Transport.NIU_NX_TCP && route!=null
+                ? new NiuConnection() : null;
+        niuConnection = nx;
+        boolean tcp = nx != null || external != null || t7 != null || voge != null || zeeho || kove != null || thinker != null || sq != null || zx != null;
         kove450RR = kove;
         thinkerRide = thinker;
         tailing=pxc;
@@ -198,6 +207,11 @@ public final class MirrorSession {
                 listener.stats("正在协商首驱 SQ H.264…");
                 height=sq.start();
                 listener.stats("首驱 SQ 已协商 "+width+"×"+height+"，等待画面");
+            } else if (nx != null) {
+                if (stopped) return;
+                listener.stats("正在连接小牛 NX 风速 Pro…");
+                nx.start(route, 11119);
+                listener.stats("小牛仪表已应答，等待画面");
             } else if(kove!=null) {
                 listener.stats(koveHard?"正在协商凯越 800X 硬汉，请在仪表按 ESC":"正在协商凯越 450RR 曼岛Ⅱ H.264…");
                 kove.start(route);
@@ -218,36 +232,53 @@ public final class MirrorSession {
                 listener.log("UDP 已绑定 "+route.local().getHostAddress()+":5012/5013 → "+route.remote().getHostAddress()+
                     (route.network()==null?"（P2P 本地地址绑定）":"（P2P Network 绑定）"));
             }
+            if (pxc!=null || kove!=null || zx!=null || nx!=null || sq!=null || thinker!=null || declared!=null)
+                listener.negotiated();
             listener.geometry(width,height);
             if(capture!=null)saved=new FileOutputStream(capture);
             MediaFormat format=MediaFormat.createVideoFormat("video/avc",width,height);
             format.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
             format.setInteger(MediaFormat.KEY_BIT_RATE,bitrate);format.setInteger(MediaFormat.KEY_FRAME_RATE,fps);
-            format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,profile.rc401()?0:1);
+            format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,profile.rc401()?0:nx!=null?2:1);
             format.setInteger(MediaFormat.KEY_PRIORITY,0);
             format.setInteger(MediaFormat.KEY_LATENCY,1); // Encoder hint; actual support is device dependent.
             if(Build.VERSION.SDK_INT>=29)format.setInteger(MediaFormat.KEY_MAX_B_FRAMES,0);
             format.setInteger(MediaFormat.KEY_PROFILE, kove==null
                 ? MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline : MediaCodecInfo.CodecProfileLevel.AVCProfileMain);
             int level=StreamProfile.avcLevel(width,height,fps);
-            format.setInteger(MediaFormat.KEY_LEVEL,level==30?MediaCodecInfo.CodecProfileLevel.AVCLevel3:level==31?MediaCodecInfo.CodecProfileLevel.AVCLevel31:MediaCodecInfo.CodecProfileLevel.AVCLevel4);
-            String name=new MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(format);
+            format.setInteger(MediaFormat.KEY_LEVEL,nx!=null?MediaCodecInfo.CodecProfileLevel.AVCLevel22:level==30?MediaCodecInfo.CodecProfileLevel.AVCLevel3:level==31?MediaCodecInfo.CodecProfileLevel.AVCLevel31:MediaCodecInfo.CodecProfileLevel.AVCLevel4);
+            MediaCodecList encoders=new MediaCodecList(MediaCodecList.REGULAR_CODECS);
+            String name=encoders.findEncoderForFormat(format);
+            boolean software=false;
+            if (nx != null) {
+                // The NX receiver was tested with the Android software encoder in #326.
+                for (MediaCodecInfo info : encoders.getCodecInfos()) {
+                    if (info.isEncoder() && (info.getName().equals("c2.android.avc.encoder")
+                            || info.getName().equals("OMX.google.h264.encoder"))) {
+                        name=info.getName();
+                        software=true;
+                        format.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
+                        break;
+                    }
+                }
+            }
             try {
                 if(name==null)throw new IllegalStateException("没有Surface H.264编码器");
                 codec=MediaCodec.createByCodecName(name);codec.configure(format,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
-                gpu=new GpuEncoderSurface(codec.createInputSurface(),width,height);codec.start();
-                listener.log("输入路径：OpenGL → 编码器Surface（省去CPU RGB→YUV，来源仍为Bitmap）");
+                if (!software) gpu=new GpuEncoderSurface(codec.createInputSurface(),width,height);
+                codec.start();
+                listener.log(software ? "小牛 NX 使用软件编码器 YUV 输入" : "输入路径：OpenGL → 编码器Surface（省去CPU RGB→YUV，来源仍为Bitmap）");
             } catch(Exception e) {
                 if(gpu!=null){gpu.close();gpu=null;}
                 if(codec!=null){codec.release();codec=null;}
-                listener.log("Surface初始化不可用，回退原YUV输入："+e.getMessage());
+                listener.log("首选编码器初始化不可用，回退系统 YUV 输入："+e.getMessage());
                 format.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
                 name=new MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(format);
                 if(name==null)throw new IllegalStateException("手机没有支持此配置的 H.264 编码器");
                 codec=MediaCodec.createByCodecName(name);codec.configure(format,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);codec.start();
             }
             if(Build.VERSION.SDK_INT>=29)listener.log("编码器能力：硬件加速="+codec.getCodecInfo().isHardwareAccelerated()+"，纯软件="+codec.getCodecInfo().isSoftwareOnly());
-            listener.log("编码器 "+name+"，"+width+"×"+height+(kove==null?" Baseline / ":" Main / ")+fps+"fps / "+bitrate/1000+"kbps；约每0.5秒请求关键帧");
+            listener.log("编码器 "+name+"，"+width+"×"+height+(kove==null?" Baseline / ":" Main / ")+fps+"fps / "+bitrate/1000+"kbps；约每"+(nx==null?"0.5":"2")+"秒请求关键帧");
             bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
             Canvas canvas=new Canvas(bitmap);Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
             int[] rgb=gpu==null?new int[width*height]:null;
@@ -288,6 +319,7 @@ public final class MirrorSession {
             long lastStatsAt=began,lastSourceFrames=0,lastEncodedFrames=0,sourceFrames=0;
             record Pending(long captured,long ready,long drawStarted,long queued,boolean fresh) {}
             int appliedRate = bitrate;
+            boolean submittedOutput = false;
             byte[] pendingVoge = null, lastVoge = null;
             boolean needVogeKey = true;
             Map<Long,Pending> inFlight=new HashMap<>();
@@ -309,16 +341,18 @@ public final class MirrorSession {
                         if (pendingVoge != null) lastVoge = pendingVoge;
                         pendingVoge = null;
                         voge.sendAvc(lastVoge);
+                        if (packets[0] == 0) listener.firstSubmission();
                         packets[0]++; bytes[0] += lastVoge.length;
                     }
                 }
+                if(nx!=null) nx.checkHealth();
                 if(kove!=null) kove.tick(now);
                 if(zx!=null) zx.checkHealth();
                 if(thinker!=null) thinker.checkHealth();
                 if(sq!=null) sq.checkHealth();
                 if ((voge==null || (pendingVoge==null && inFlight.isEmpty())) &&
                         (kcpRef==null || kcpRef.waitSnd()<256) && inFlight.size()<2 && FramePacing.shouldSubmit(now,nextFrame,lastSubmittedAt,source.hasFreshFrame(),fps)) {
-                    if(now>=nextSync) {Bundle b=new Bundle();b.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME,0);codec.setParameters(b);nextSync=now+500;}
+                    if(now>=nextSync) {Bundle b=new Bundle();b.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME,0);codec.setParameters(b);nextSync=now+(nx==null?500:2000);}
                     long drawStartedNs=SystemClock.elapsedRealtimeNanos();
                     int input=source.draw(canvas,paint,submitted)?(gpu!=null?0:codec.dequeueInputBuffer(0)):-1;
                     if(input>=0) {
@@ -377,6 +411,10 @@ public final class MirrorSession {
                     } else if (voge != null) {
                         if (key) needVogeKey = false;
                         if (!needVogeKey && (pendingVoge == null || key)) pendingVoge = data;
+                    } else if (nx != null) {
+                        nx.send(data);
+                        packets[0]++;
+                        bytes[0]+=data.length;
                     } else if(kove!=null) {
                         kove.send(data,timestamp);
                         packets[0]++;
@@ -402,6 +440,10 @@ public final class MirrorSession {
                         if(kcpRef!=null){kcpRef.send(p);kcpRef.update(SystemClock.elapsedRealtime());}
                         else{if(video!=null)video.send(new DatagramPacket(p,p.length));packets[0]++;bytes[0]+=p.length;}
                     });frames++;
+                    if (!submittedOutput && !self && voge == null && (packets[0] > 0 || kcpRef != null)) {
+                        submittedOutput = true;
+                        listener.firstSubmission();
+                    }
                     long sentNs=SystemClock.elapsedRealtimeNanos(),sendElapsed=sentNs-sendStartedNs;
                     if(lastOutputNs>0)outputGapMaxNs=Math.max(outputGapMaxNs,sentNs-lastOutputNs);
                     lastOutputNs=sentNs;maxFrameBytes=Math.max(maxFrameBytes,data.length);if(key)keyCount++;
@@ -454,7 +496,7 @@ public final class MirrorSession {
                     long elapsed=Math.max(1,now-lastStatsAt);
                     String rates=String.format(Locale.US,"来源 %.1f FPS · 编码 %.1f FPS",(sourceFrames-lastSourceFrames)*1000.0/elapsed,(frames-lastEncodedFrames)*1000.0/elapsed);
                     listener.stats((self?"本机自检":"发送中")+" · "+rates+"\n累计编码 "+frames+" 帧 · "+(tcp?"TCP":"RTP")+" "+packets[0]+" 包 / "+bytes[0]/1024+" KiB\n"+
-                        (self?"未发送网络数据":zeeho?"仪表已请求 "+packets[0]+" 帧":sq!=null?"已提交 "+packets[0]+" 帧供仪表拉取":kove!=null||thinker!=null||zx!=null?"已发送 "+packets[0]+" 帧":"仪表 RTCP 回应 "+replies+" 次"+(lastReply==0?"；尚无回应":"；距上次 "+(now-lastReply)/1000+" 秒")));
+                        (self?"未发送网络数据":zeeho?"仪表已请求 "+packets[0]+" 帧":sq!=null?"已提交 "+packets[0]+" 帧供仪表拉取":nx!=null||kove!=null||thinker!=null||zx!=null?"已发送 "+packets[0]+" 帧":"仪表 RTCP 回应 "+replies+" 次"+(lastReply==0?"；尚无回应":"；距上次 "+(now-lastReply)/1000+" 秒")));
                     listener.log("FPS："+rates+"，目标 "+fps+" FPS");
                     if(kcpRef!=null)listener.log("KCP待确认/排队："+kcpRef.waitSnd()+"段");
                     listener.log(String.format(Locale.US,"手机耗时：画面合成+输入准备 %.1f ms/帧，编码提交至输出 %.1f ms/帧，待编码 %d 帧（非端到端延迟）",
@@ -491,6 +533,7 @@ public final class MirrorSession {
             if (t7 != null) { t7.close(); seven=null; }
             if (voge != null) { voge.stop(); vogeServer=null; }
             if(sq!=null){sq.close();shouqu=null;}
+            if(nx!=null){nx.close();niuConnection=null;}
             if(kove!=null){kove.close();kove450RR=null;}
             if(zx!=null){if(stopped)zx.finish();else zx.close();zxmoto=null;}
             if (thinker != null) {
@@ -554,6 +597,7 @@ public final class MirrorSession {
             declared = new DeclaredOutput(external,route);
             if (stopped) return;
             int[] size = declared.start();
+            listener.negotiated();
             listener.geometry(size[0],size[1]);
             bitmap = Bitmap.createBitmap(size[0],size[1],Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(bitmap);
@@ -572,7 +616,7 @@ public final class MirrorSession {
                     }
                     declared.send(buffer.toByteArray(),false,System.currentTimeMillis());
                     source.submitted();
-                    if (++frames == 1) listener.stats("外部预设已发送首帧");
+                    if (++frames == 1) { listener.firstSubmission(); listener.stats("外部预设已发送首帧"); }
                     next = now + 1000/size[2];
                 }
                 LockSupport.parkNanos(5000000);
@@ -681,7 +725,7 @@ public final class MirrorSession {
                                 if(stopped)throw new InterruptedIOException("已停止");
                                 if(video!=null)video.send(new DatagramPacket(p,p.length));packetCount[0]++;byteCount[0]+=p.length;
                             });
-                            frames++;
+                            if (++frames == 1 && !self) listener.firstSubmission();
                         } catch (IOException error) {
                             if (!isTransientJpegSocketError(error)) throw error;
                         }
@@ -734,6 +778,7 @@ public final class MirrorSession {
             if (stopped) return;
             listener.stats("正在协商 Yunmo 仪表…");
             connection.start(route, profile.width(), profile.height());
+            listener.negotiated();
             listener.stats("Yunmo 仪表已协商 "+profile.width()+"×"+profile.height()+"，等待画面");
             bitmap = Bitmap.createBitmap(profile.width(), profile.height(), Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(bitmap);
@@ -752,7 +797,7 @@ public final class MirrorSession {
                     if (!bitmap.compress(Bitmap.CompressFormat.JPEG, profile.jpegQuality(), jpeg)) throw new IOException("JPEG 编码失败");
                     connection.send(jpeg.toByteArray());
                     source.submitted();
-                    if (++count == 1) listener.stats("Yunmo 仪表已开始发送 JPEG");
+                    if (++count == 1) { listener.firstSubmission(); listener.stats("Yunmo 仪表已开始发送 JPEG"); }
                 }
                 next = FramePacing.nextDeadline(SystemClock.elapsedRealtime(), next, profile.fps());
             }
@@ -777,6 +822,7 @@ public final class MirrorSession {
             if(stopped)return;
             listener.stats("正在协商首驱仪表…");
             int height=connection.start();
+            listener.negotiated();
             listener.stats("首驱仪表已协商 "+profile.width()+"×"+height+"，等待画面");
             bitmap=Bitmap.createBitmap(profile.width(),height,Bitmap.Config.ARGB_8888);
             Canvas canvas=new Canvas(bitmap);
@@ -794,7 +840,7 @@ public final class MirrorSession {
                             if(bitmap.compress(Bitmap.CompressFormat.JPEG,quality,jpeg) &&
                                 jpeg.size()<=ShouquConnection.MAX_JPEG_BYTES) {
                                 connection.offer(jpeg.toByteArray());
-                                if(++frames==1)listener.stats("首驱 JPEG 已就绪，等待仪表逐帧拉取");
+                                if(++frames==1) { listener.firstSubmission(); listener.stats("首驱 JPEG 已就绪，等待仪表逐帧拉取"); }
                                 break;
                             }
                         }
@@ -822,6 +868,7 @@ public final class MirrorSession {
         try {
             if(stopped)return;
             connection.start();if(stopped)return;
+            listener.negotiated();
             bitmap=Bitmap.createBitmap(profile.width(),profile.height(),Bitmap.Config.ARGB_8888);
             Canvas canvas=new Canvas(bitmap);Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
             ByteArrayOutputStream encoded=new ByteArrayOutputStream(32768);
@@ -831,7 +878,7 @@ public final class MirrorSession {
                 if(now>=next) {
                     if(source.draw(canvas,paint,frames)) {
                         encoded.reset();if(!bitmap.compress(Bitmap.CompressFormat.JPEG,profile.jpegQuality(),encoded))throw new IOException("JPEG编码失败");
-                        connection.send(encoded.toByteArray());frames++;source.submitted();
+                        connection.send(encoded.toByteArray());if (++frames == 1) listener.firstSubmission();source.submitted();
                     }
                     next=FramePacing.nextDeadline(SystemClock.elapsedRealtime(),next,profile.fps());
                 }

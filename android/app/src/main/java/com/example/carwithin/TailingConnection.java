@@ -155,7 +155,7 @@ final class TailingConnection implements AutoCloseable {
             phoneId=prefs.getString("phone_id",null);if(phoneId==null)phoneId=UUID.randomUUID().toString();
             if(!prefs.edit().putString("public",Base64.encodeToString(keys.getPublic().getEncoded(),Base64.NO_WRAP))
                     .putString("private",Base64.encodeToString(keys.getPrivate().getEncoded(),Base64.NO_WRAP)).putString("phone_id",phoneId).commit())
-                throw new IOException("无法保存台铃本机身份");
+                throw new IOException("无法保存投屏本机身份");
         }
     }
     private Socket outbound(int port)throws IOException {
@@ -331,7 +331,10 @@ final class TailingConnection implements AutoCloseable {
         return new JSONObject().put("displayRotation",mode==2?0:phone[2]).put("width",width).put("height",height)
                 .put("enableAccessibility",false).put("enableAOAHid",false).put("mode",mode).toString();
     }
-    private static JSONObject json(TailingProtocol.Message m)throws Exception{return new JSONObject(new String(m.payload(),StandardCharsets.UTF_8));}
+    private JSONObject json(TailingProtocol.Message m)throws Exception {
+        String payload = TailingProtocol.jsonText(m.payload(), zeeho());
+        return new JSONObject(payload);
+    }
     private String phoneInfo(String huid)throws Exception {
         Cipher rsa=Cipher.getInstance("RSA/ECB/PKCS1Padding");rsa.init(Cipher.ENCRYPT_MODE,keys.getPrivate());
         byte[] identity=huid.getBytes(StandardCharsets.UTF_8);if(identity.length>(profile.usesNewZeehoMedia()?245:117))throw new IOException("仪表身份长度异常");
@@ -610,9 +613,23 @@ final class TailingConnection implements AutoCloseable {
                         (command & 1)!=0 || high==0x80000000 || high==0x60000000 ||
                         command==0x40010 || command==0x30020 || command==0x30030 ||
                         command==0x30040 || command==0x102b0) continue;
+                    if (profile.likemoto() && (command == 0x20020 || command == 0x20030))
+                        response = likemotoDisplayInfo().toString();
                 }
             }
             sendControl(socket,command+1,replyId,response);
+        }
+    }
+
+    private JSONObject likemotoDisplayInfo() {
+        android.util.DisplayMetrics dm = context.getResources().getDisplayMetrics();
+        int w = dm.widthPixels > 0 ? dm.widthPixels : profile.width();
+        int h = dm.heightPixels > 0 ? dm.heightPixels : profile.height();
+        try {
+            return new JSONObject().put("displayRotation", 0).put("width", w).put("height", h)
+                .put("enableAccessibility", false).put("enableAOAHid", true).put("mode", 2);
+        } catch (org.json.JSONException e) {
+            throw new IllegalStateException(e);
         }
     }
 
@@ -762,6 +779,8 @@ final class TailingConnection implements AutoCloseable {
                     if(!instrumentIdentity.equals(new String(rsa.doFinal(echoed),StandardCharsets.UTF_8)))throw new IOException("台铃媒体身份校验失败");
                     int width=profile.adaptiveZeeho()?(dimensions&65535)&~1:profile.width();
                     int height=profile.adaptiveZeeho()?(dimensions>>>16)&~1:profile.height();
+                    if (profile.transport()==StreamProfile.Transport.ZEEHO_TCP &&
+                            !profile.usesNewZeehoMedia() && (dimensions>>>16)==484) height=484;
                     if(mediaStarted.getCount()==0 && (width!=mediaWidth || height!=mediaHeight))
                         throw new IOException(brand()+"仪表在启动后更改媒体尺寸");
                     mediaWidth=width;mediaHeight=height;
@@ -803,7 +822,7 @@ final class TailingConnection implements AutoCloseable {
             return;
         }
         Socket s=video;
-        if(s==null)throw new IOException("极核视频通道未连接");
+        if(s==null)throw new IOException(brand()+"视频通道未连接");
         s.setSoTimeout(5000);
         if (profile.easyConn()) {
             if (annexB.length < 5 || annexB.length > 8*1024*1024 || Avc.startLength(annexB,0)==0)
@@ -814,6 +833,7 @@ final class TailingConnection implements AutoCloseable {
             if (request.command()!=114 || request.payload().length!=0)
                 throw new IOException("EasyConn 拉帧格式无效");
             var out=s.getOutputStream();
+            if (easyConnFramesSent == 0) listener.peerRequestedFrame();
             if (profile.zontes150D() && easyConnFramesSent == 0) out.write(new byte[8]);
             out.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(annexB.length).array());
             out.write(annexB);

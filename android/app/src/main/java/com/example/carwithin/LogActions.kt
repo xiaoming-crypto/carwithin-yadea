@@ -18,7 +18,10 @@ private val secretLine = Regex("""(?i)(?:password|passphrase|psk|token|密码|�
 internal fun logForSharing(text: String) = text.replace(hardwareAddress, "[MAC]").replace(secretLine, "[敏感内容已隐藏]")
 
 @Composable
-internal fun LogActions(service: ProjectionService?, logs: List<String>) {
+internal fun LogActions(service: ProjectionService?, state: ProjectionState) {
+    val logs = state.logs
+    val summary = state.diagnostics.summary(state, "Android " + android.os.Build.VERSION.RELEASE +
+        " · " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var note by remember { mutableStateOf("") }
@@ -42,6 +45,15 @@ internal fun LogActions(service: ProjectionService?, logs: List<String>) {
         }
     }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(summary, style = MaterialTheme.typography.bodySmall)
+        TextButton({
+            note = runCatching {
+                val clip = ClipData.newPlainText("CarWithin", summary)
+                clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+                context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+                "已复制诊断摘要，不含设备地址或日志原文"
+            }.getOrDefault("复制失败")
+        }) { Text("复制诊断摘要") }
         Row {
             TextButton({
                 note = runCatching {

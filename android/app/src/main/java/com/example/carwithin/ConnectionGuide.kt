@@ -5,13 +5,16 @@ import com.example.carwithin.InstrumentModel.*
 internal val ProjectionState.canChangeModel get() = !carLifeRunning && !outputRunning
 
 internal val InstrumentModel.p2pOnly get() = supportsVehicleBle || this == TAILING
-internal val InstrumentModel.supportsPeer get() = isInstrument && !usesEasyConnBle && this != ZONGSHEN_RC401
+internal val InstrumentModel.usesSymHotspot get() = this == SYM_CRUISYM_250_2026 || this == SYM_HUSKY150_2026
+internal val InstrumentModel.apOnly get() = usesSymHotspot
+internal val InstrumentModel.supportsPeer get() = isInstrument && !usesEasyConnBle && this != ZONGSHEN_RC401 && !apOnly
 internal val InstrumentModel.hasInstrumentQr get() = name.startsWith("CFMOTO_") ||
-    this == ZONGSHEN_RT150E || this == ZXMOTO_820R || this == KOVE_800X_HARD
+    this == ZONGSHEN_RT150E || this == ZXMOTO_820R || this == KOVE_800X_HARD || this == SYM_HUSKY150_2026
 
 internal val InstrumentModel.connectionMethod: String get() = when {
     !isInstrument -> "局域网浏览器"
     p2pOnly -> "P2P 直连"
+    apOnly -> "仪表热点（AP）直连"
     usesEasyConnBle -> "蓝牙配网 · 手机建组"
     usesThinkerRide -> "仪表蓝牙 + Wi-Fi"
     this == ZONGSHEN_RC401 -> "仪表加入手机热点"
@@ -30,6 +33,8 @@ internal val InstrumentModel.setup: String get() = when {
     this == ZONGSHEN_RC401 -> "先用原厂应用激活仪表并退出投屏。开启手机个人热点，让仪表加入，再从手机热点设备列表查出仪表的 IPv4 地址。"
     usesEasyConnBle -> "关闭个人热点，打开 Wi-Fi 和蓝牙。在仪表「连接设置 → WIFI连接」页停留，扫描并选择仪表蓝牙，由手机建立 P2P 组。"
     usesThinkerRide -> "先选择仪表蓝牙，再连接仪表网络。启动后按仪表提示确认配对，长按仪表向上键（UP）开启投屏。"
+    this == SYM_HUSKY150_2026 -> "退出三阳原厂应用投屏，保持仪表手机互联页打开。用仪表二维码读取密码，在系统 Wi-Fi 加入自己的 SmartWF- 热点，返回确认当前热点。"
+    this == SYM_CRUISYM_250_2026 -> "打开仪表互联页，在系统 Wi-Fi 加入自己的 SmartWF- 仪表热点。返回连接设置，确认使用当前热点，再启动本机 CarLife。"
     this == ZONGSHEN_RT150E -> "打开仪表二维码互联页，等待约 10 秒，退出赛科龙 App。使用热点时核对名称以 ZS_ 开头。"
     this == ZONGSHEN_RT250 -> "在车机打开手机互联，结束原厂投屏。扫描 P2P 仪表，或使用仪表热点。"
     this == VOGE_SR250GT -> "打开仪表手机互联，优先扫描 P2P，核对名称中的 VOGE- 和末尾四位。"
@@ -38,7 +43,10 @@ internal val InstrumentModel.setup: String get() = when {
     this == QJ_SAISA_550_ES -> "在钱江仪表打开互联，核对 qj_moto 设备名和地址。连接后还会核对仪表上报的名称和投屏能力。"
     profile?.isZeeho() == true -> "点「扫描 P2P 仪表」，已有连接会排在首位。若没有画面，尝试用原厂应用开启导航投屏，再返回输出设置选择已连接的设备。"
     name.startsWith("CFMOTO_") -> "退出春风 App 的投屏，用车把按键打开仪表互联或 MotoPlay 页面并停留。若有配网码，可从图片读取热点信息。"
+    this == NIU_NX_PRO -> "先用原厂方式打开仪表投屏网络。核对设备名称和地址后选择自己的小牛仪表，确认有权接入该网络再测试。本档仅提供视频链路，不提供热点密码或原厂唤醒。"
+    this == LIKEMOTO -> "退出 MotoFUN，在仪表打开手机互联页。首次扫描 P2P 仪表，选择自己的 EASYCONN_5G- 设备。连上后再启动 CarLife。"
     name.startsWith("HONDA_") || this == WUYANG_NWT150_PRO_2025 -> "结束本田原厂应用投屏，打开仪表手机互联页，核对仪表显示的设备名和手机上的连接。"
+    this == KYMCO_H150 -> "结束光阳原厂应用投屏，打开仪表手机互联页，核对仪表显示的设备名和手机上的连接。"
     name.startsWith("BENELLI_552X") -> "按年款选择档位，打开仪表手机互联页。24 款标准档无画面时，停止后再试 24 款测试 2。"
     is500rr -> "选择对应年款，结束原厂应用投屏。优先加入仪表热点并核对实际网关，两个年款的默认地址不同。"
     name.startsWith("KOVE_") -> "退出凯越 App 的投屏，打开仪表互联页。确认年款与仪表版本，再选择仪表网络。"

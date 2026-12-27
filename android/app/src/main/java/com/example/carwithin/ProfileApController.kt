@@ -20,7 +20,7 @@ import java.net.Inet4Address
  * Android 10+ 应用内局部旁路 Wi-Fi AP 连接控制器。
  *
  * 使用 WifiNetworkSpecifier 向系统申请一条仅本应用可见、不带互联网能力的旁路网络，
- * 手机原有 Wi-Fi / 蜂窝默认网络不受影响；仅将获得的 Network 放入 Route 供投屏 Socket 绑定。
+ * 仅将获得的 Network 放入 Route 供投屏 Socket 绑定。实际 Wi-Fi 并发能力取决于手机。
  */
 @SuppressLint("MissingPermission")
 internal class ProfileApController(
@@ -93,6 +93,11 @@ internal class ProfileApController(
             override fun onAvailable(available: Network) {
                 main.post {
                     if (!current(gen) || callback !== this) return@post
+                    if (network == available) return@post
+                    if (network != null) {
+                        fail("仪表热点连接已改变，请重新确认")
+                        return@post
+                    }
                     network = available
                     onLog("仪表热点已连接：${wanted.name()}，正在等待分配 IPv4")
                     resolve(gen, SystemClock.elapsedRealtime() + LINK_TIMEOUT_MS)
@@ -101,9 +106,16 @@ internal class ProfileApController(
 
             override fun onLinkPropertiesChanged(changed: Network, properties: LinkProperties) {
                 main.post {
-                    if (!current(gen) || callback !== this || route != null) return@post
-                    network = changed
-                    resolve(gen, SystemClock.elapsedRealtime() + LINK_TIMEOUT_MS)
+                    if (!current(gen) || callback !== this || network != changed) return@post
+                    val active = route ?: return@post
+                    // The pending resolution is already polling for its IPv4.
+                    // An established route must remain on the same interface and subnet.
+                    val stillValid = properties.interfaceName == active.iface() &&
+                        properties.linkAddresses.any {
+                            it.address == active.local() &&
+                                Rc401Hotspot.accepts(active.local(), active.remote(), it.prefixLength)
+                        }
+                    if (!stillValid) fail("仪表热点地址已改变，请重新连接")
                 }
             }
 
@@ -116,7 +128,7 @@ internal class ProfileApController(
 
             override fun onLost(lost: Network) {
                 main.post {
-                    if (!current(gen) || callback !== this) return@post
+                    if (!current(gen) || callback !== this || network != lost) return@post
                     fail("仪表热点已断开")
                 }
             }
@@ -134,7 +146,7 @@ internal class ProfileApController(
     }
 
     private fun resolve(gen: Int, deadline: Long) {
-        if (!current(gen)) return
+        if (!current(gen) || route != null) return
         val currentNetwork = network ?: return
         val currentTarget = target ?: return
         val address = declaredAddress ?: return

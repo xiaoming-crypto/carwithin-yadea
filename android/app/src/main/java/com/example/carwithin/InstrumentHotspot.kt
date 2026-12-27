@@ -45,6 +45,19 @@ internal fun instrumentEndpoint(
     return configured?.let(Rc401Hotspot::parse)?.takeIf(::valid) ?: dhcp?.takeIf(::valid)
 }
 
+internal fun instrumentApEndpoint(
+    model: InstrumentModel, ssid: String?, bssid: String?, local: Inet4Address, prefix: Int,
+    gateway: Inet4Address?, dhcp: Inet4Address?, declared: String?, configured: String?,
+): Inet4Address? {
+    val endpoint = instrumentEndpoint(local, prefix, gateway, dhcp, declared, configured)
+    if (endpoint != null) return endpoint
+    // These SYM dashboards use 192.168.4.1. Only use the documented
+    // address on a matching instrument network without a default route.
+    if (!model.usesSymHotspot || gateway != null ||
+        !model.matches(ssid) || hotspotIdentity(ssid, bssid, "192.168.4.1") == null) return null
+    return instrumentEndpoint(local, prefix, null, null, null, "192.168.4.1")
+}
+
 private fun Int.asWifiAddress() = java.net.InetAddress.getByAddress(
     ByteArray(4) { (this ushr (8 * it)).toByte() }) as Inet4Address
 
@@ -70,7 +83,6 @@ internal fun Context.currentHotspot(model: InstrumentModel, declared: String?, c
     val dhcp = if (Build.VERSION.SDK_INT >= 30) link.dhcpServerAddress as? Inet4Address else
         runCatching { applicationContext.getSystemService(WifiManager::class.java).dhcpInfo }.getOrNull()
             ?.takeIf { it.ipAddress.asWifiAddress() == local }?.serverAddress?.asWifiAddress()
-    val gateway = instrumentEndpoint(local, ip.prefixLength, defaultRouter, dhcp, declared, configured) ?: return null
     val info = if (Build.VERSION.SDK_INT >= 29) caps.transportInfo as? WifiInfo else null
     val visible = if (info?.ssid != null && info.ssid != UNKNOWN_NETWORK) info else
         runCatching { applicationContext.getSystemService(WifiManager::class.java).connectionInfo }.getOrNull()
@@ -82,6 +94,8 @@ internal fun Context.currentHotspot(model: InstrumentModel, declared: String?, c
             }
     val ssid = visible?.ssid?.removeSurrounding("\"")?.takeUnless { it == UNKNOWN_NETWORK || it.isBlank() }
     val bssid = visible?.bssid
+    val gateway = instrumentApEndpoint(model, ssid, bssid, local, ip.prefixLength,
+        defaultRouter, dhcp, declared, configured) ?: return null
     val address = gateway.hostAddress ?: return null
     val peer = if (hotspotIdentity(ssid, bssid, address) != null) Target(ssid, bssid) else null
     // ThinkerRide discovers the display via BLE. Zeeho verifies HUName against the selected SSID.

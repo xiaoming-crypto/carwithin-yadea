@@ -43,6 +43,22 @@ class InstrumentLoopbackTest {
         }
     }
 
+    // Both PXC sockets carry a full control keepalive every second, even on the auxiliary stream.
+    private fun Socket.pxcReply(auxiliary: Boolean): Int {
+        val input = java.io.PushbackInputStream(getInputStream(), 4)
+        repeat(5) {
+            val head = PxcProtocol.readExact(input, 4)
+            input.unread(head)
+            if (ByteBuffer.wrap(head).order(LITTLE_ENDIAN).int != PxcProtocol.CMD_HEARTBEAT) {
+                return if (auxiliary) PxcProtocol.readAuxiliary(input).command else PxcProtocol.readControl(input).command
+            }
+            val beat = PxcProtocol.readControl(input)
+            assertEquals(0, beat.identifier)
+            assertTrue(beat.payload.isEmpty())
+        }
+        error("未收到 PXC 应答")
+    }
+
     @Test fun vogeAcceptsOnlyConfiguredMediaAndHandlesNewIdr() {
         val session = PxcSession("fixture",{ error("无需设备身份") },PxcLog.get(null),"127.0.0.1",{})
         val data = byteArrayOf(0,0,0,1,0x65,0,0,0)
@@ -56,15 +72,15 @@ class InstrumentLoopbackTest {
                 }
                 connect(10922).use { control ->
                     control.send(PxcProtocol.buildControl(0x10000))
-                    assertEquals(0x10001,PxcProtocol.readControl(control.getInputStream()).command)
+                    assertEquals(0x10001, control.pxcReply(auxiliary = false))
                     connect(10921).use { media ->
                         val config = ByteBuffer.allocate(16).order(LITTLE_ENDIAN).putShort(800).putShort(480).putInt(30).array()
                         media.send(PxcProtocol.buildAuxiliary(16,0,config))
-                        assertEquals(17,PxcProtocol.readAuxiliary(media.getInputStream()).command)
+                        assertEquals(17, media.pxcReply(auxiliary = true))
                         connect(10920).use { video ->
                             repeat(2) {
                                 media.send(PxcProtocol.buildAuxiliary(112))
-                                assertEquals(113,PxcProtocol.readAuxiliary(media.getInputStream()).command)
+                                assertEquals(113, media.pxcReply(auxiliary = true))
                                 media.send(PxcProtocol.buildAuxiliary(114))
                                 assertTrue(session.consumeFrameRequest(1500))
                                 assertTrue(session.isMediaReady())
