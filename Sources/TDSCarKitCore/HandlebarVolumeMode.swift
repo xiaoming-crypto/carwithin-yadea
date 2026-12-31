@@ -183,12 +183,12 @@ public struct HandlebarVolumeGestureEngine: Equatable, Sendable {
             return .passthrough
 
         case .alternatePair:
-            defer { nativeLastTap = Tap(up: up, at: now) }
             if let last = nativeLastTap, last.up != up, (now - last.at) <= Self.alternateWindow {
                 nativeLastTap = nil
                 nativeAlternateStreak = 0
                 return .toggleMode
             }
+            nativeLastTap = Tap(up: up, at: now)
             return .passthrough
 
         case .alternateTriple:

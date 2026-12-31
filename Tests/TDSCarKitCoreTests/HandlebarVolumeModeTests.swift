@@ -75,6 +75,8 @@ final class HandlebarVolumeModeTests: XCTestCase {
         XCTAssertEqual(engine.ingestNativeTap(up: false, now: 2.0, gesture: .alternatePair), .passthrough)
         // Opposite inside window toggles.
         XCTAssertEqual(engine.ingestNativeTap(up: true, now: 2.2, gesture: .alternatePair), .toggleMode)
+        // State must be reset after toggle so an immediate opposite tap does not re-trigger.
+        XCTAssertEqual(engine.ingestNativeTap(up: false, now: 2.3, gesture: .alternatePair), .passthrough)
 
         // Triple alternate requires 3 alternating taps.
         engine.reset()
