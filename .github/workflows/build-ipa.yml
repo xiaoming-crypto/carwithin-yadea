@@ -51,6 +51,7 @@ jobs:
           bash Tools/test.sh
           bash Tools/test_yadea.sh
           bash Tools/test_motorcycle.sh
+          bash Tools/test_dashboard.sh
           swiftc -swift-version 5 \
             Sources/TDSCarKitCore/Localization.swift \
             App/AppReleaseService.swift \

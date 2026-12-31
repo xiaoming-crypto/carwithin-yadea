@@ -60,6 +60,42 @@ struct StopCarPlayIntent: AppIntent {
 }
 
 @available(iOS 16.0, *)
+struct ToggleHandlebarVolumeModeIntent: AppIntent {
+    static let title: LocalizedStringResource = "切换音量键模式"
+    static let openAppWhenRun = false
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let message = AppDelegate.runVolumeModeCommand(.toggle)
+        return .result(dialog: IntentDialog(stringLiteral: message))
+    }
+}
+
+@available(iOS 16.0, *)
+struct SetCarPlayVolumeControlModeIntent: AppIntent {
+    static let title: LocalizedStringResource = "切到 CarPlay 按键模式"
+    static let openAppWhenRun = false
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let message = AppDelegate.runVolumeModeCommand(.carPlayControl)
+        return .result(dialog: IntentDialog(stringLiteral: message))
+    }
+}
+
+@available(iOS 16.0, *)
+struct SetNativeVolumeModeIntent: AppIntent {
+    static let title: LocalizedStringResource = "切到原车调音量模式"
+    static let openAppWhenRun = false
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let message = AppDelegate.runVolumeModeCommand(.nativeVolume)
+        return .result(dialog: IntentDialog(stringLiteral: message))
+    }
+}
+
+@available(iOS 16.0, *)
 struct CarWithinShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: StartLocalCarPlayIntent(), phrases: [
@@ -68,6 +104,9 @@ struct CarWithinShortcuts: AppShortcutsProvider {
         AppShortcut(intent: StopCarPlayIntent(), phrases: [
             "\(.applicationName) 停止 CarPlay"
         ], shortTitle: "停止 CarPlay", systemImageName: "stop.fill")
+        AppShortcut(intent: ToggleHandlebarVolumeModeIntent(), phrases: [
+            "\(.applicationName) 切换音量键模式"
+        ], shortTitle: "切换音量键模式", systemImageName: "speaker.wave.2.circle")
     }
 }
 #endif
@@ -128,6 +167,11 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
                 try? await Task.sleep(nanoseconds: 300_000_000)
             }
         }
+    }
+
+    @MainActor
+    static func runVolumeModeCommand(_ command: ReceiverViewController.VolumeModeCommand) -> String {
+        ensureReceiverController().handleVolumeModeCommand(command, source: CWL("快捷指令"))
     }
 
     @MainActor

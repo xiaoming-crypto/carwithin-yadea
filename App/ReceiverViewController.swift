@@ -856,6 +856,13 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var latestProjectionReading: ANTBMSReading?
     private var projectionPhase: String?
     private let handlebarBluetooth = HandlebarBluetoothControl()
+    private var handlebarModeState = HandlebarVolumeModeState()
+    private var handlebarRevertTimer: Timer?
+    private let volumeModeCard = UIStackView()
+    private let volumeModeIcon = UIImageView()
+    private let volumeModeControl = UISegmentedControl(items: [HandlebarVolumeMode.nativeVolume.title, HandlebarVolumeMode.carPlayControl.title])
+    private let volumeModeStatusLabel = UILabel()
+    private let volumeModeCancelRevertButton = UIButton(type: .system)
     private let speedVolume = SpeedVolumeController()
     private let speedVolumeStatus = StatusLabel()
     private var lastSpeedVolumeAuthStatus: CLAuthorizationStatus?
@@ -863,6 +870,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let projectionActivityDefaultEnabled = false
     private let projectionBatteryOutputKey = "projectionActivityBMSOutput"
     private let projectionBatteryFields: [ANTBMSCardConfiguration.Field] = [.charge, .voltage, .power]
+
+    enum VolumeModeCommand {
+        case toggle
+        case carPlayControl
+        case nativeVolume
+    }
 
     private var projectsBatteryToActivity: Bool {
         let defaults = UserDefaults.standard
@@ -872,11 +885,26 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
 
     func handleProjectionURL(_ url: URL) {
         guard url.scheme?.lowercased() == "carwithin",
-              url.path.isEmpty, url.query == nil, url.fragment == nil,
+              url.query == nil, url.fragment == nil,
               url.user == nil, url.password == nil, url.port == nil else { return }
         switch url.host?.lowercased() {
-        case "start": handleProjectionCommand(.start)
-        case "stop": handleProjectionCommand(.stop)
+        case "start":
+            guard url.path.isEmpty else { return }
+            handleProjectionCommand(.start)
+        case "stop":
+            guard url.path.isEmpty else { return }
+            handleProjectionCommand(.stop)
+        case "volume-mode":
+            switch url.path.lowercased() {
+            case "", "/toggle":
+                _ = handleVolumeModeCommand(.toggle, source: CWL("URL 快捷指令"))
+            case "/carplay":
+                _ = handleVolumeModeCommand(.carPlayControl, source: CWL("URL 快捷指令"))
+            case "/volume", "/native":
+                _ = handleVolumeModeCommand(.nativeVolume, source: CWL("URL 快捷指令"))
+            default:
+                break
+            }
         default: break
         }
     }
@@ -1224,6 +1252,66 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         startButton.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 18, leading: 24, bottom: 18, trailing: 24)
         heroStack.addArrangedSubview(startButton)
 
+        // Independent Bluetooth volume-key mode switcher card (native volume vs CarPlay control)
+        volumeModeIcon.tintColor = .systemBlue
+        volumeModeIcon.contentMode = .scaleAspectFit
+        volumeModeIcon.widthAnchor.constraint(equalToConstant: 22).isActive = true
+        let volumeModeTitle = UILabel()
+        volumeModeTitle.text = CWL("蓝牙音量键模式")
+        volumeModeTitle.font = .preferredFont(forTextStyle: .headline)
+        volumeModeTitle.adjustsFontForContentSizeCategory = true
+        let volumeModeSettingsButton = UIButton(type: .system)
+        var vmSettingsConfig = UIButton.Configuration.plain()
+        vmSettingsConfig.title = CWL("设置")
+        vmSettingsConfig.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 0)
+        volumeModeSettingsButton.configuration = vmSettingsConfig
+        volumeModeSettingsButton.setContentHuggingPriority(.required, for: .horizontal)
+        volumeModeSettingsButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        volumeModeSettingsButton.addAction(UIAction { [weak self] _ in
+            self?.revealHandlebarSettings()
+        }, for: .touchUpInside)
+        let volumeModeHeader = UIStackView(arrangedSubviews: [volumeModeIcon, volumeModeTitle, volumeModeSettingsButton])
+        volumeModeHeader.axis = .horizontal
+        volumeModeHeader.alignment = .center
+        volumeModeHeader.spacing = 8
+        volumeModeControl.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            let target: HandlebarVolumeMode = self.volumeModeControl.selectedSegmentIndex == 1 ? .carPlayControl : .nativeVolume
+            _ = self.switchHandlebarVolumeMode(to: target, source: CWL("主界面切换"))
+        }, for: .valueChanged)
+        volumeModeStatusLabel.font = .preferredFont(forTextStyle: .footnote)
+        volumeModeStatusLabel.textColor = .secondaryLabel
+        volumeModeStatusLabel.numberOfLines = 0
+        volumeModeStatusLabel.adjustsFontForContentSizeCategory = true
+        var cancelRevertConfig = UIButton.Configuration.tinted()
+        cancelRevertConfig.title = CWL("保持原车模式")
+        cancelRevertConfig.cornerStyle = .medium
+        volumeModeCancelRevertButton.configuration = cancelRevertConfig
+        volumeModeCancelRevertButton.isHidden = true
+        volumeModeCancelRevertButton.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.handlebarModeState.cancelAutoRevert()
+            self.stopHandlebarRevertTimer()
+            self.refreshHandlebarBluetooth()
+            self.refreshVolumeModeUI()
+            self.reloadVisibleSettings()
+            self.log(CWL("蓝牙音量键：已取消自动切回，保持原车调音量模式"))
+        }, for: .touchUpInside)
+        volumeModeCard.addArrangedSubview(volumeModeHeader)
+        volumeModeCard.addArrangedSubview(volumeModeControl)
+        volumeModeCard.addArrangedSubview(volumeModeStatusLabel)
+        volumeModeCard.addArrangedSubview(volumeModeCancelRevertButton)
+        configureOutputCard(volumeModeCard)
+        let swipeLeft = UISwipeGestureRecognizer(target: self, action: #selector(handleVolumeModeCardSwipe(_:)))
+        swipeLeft.direction = .left
+        let swipeRight = UISwipeGestureRecognizer(target: self, action: #selector(handleVolumeModeCardSwipe(_:)))
+        swipeRight.direction = .right
+        volumeModeCard.addGestureRecognizer(swipeLeft)
+        volumeModeCard.addGestureRecognizer(swipeRight)
+        stack.addArrangedSubview(volumeModeCard)
+        syncHandlebarModeStateFromPreferences()
+        refreshVolumeModeUI()
+
         let browserIcon = UIImageView(image: UIImage(systemName: "globe"))
         browserIcon.tintColor = .systemGreen; browserIcon.contentMode = .scaleAspectFit
         browserIcon.widthAnchor.constraint(equalToConstant: 22).isActive = true
@@ -1570,6 +1658,16 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             self.log(CWL("蓝牙车把按键") + " → " + control.title)
             if control == .siri { self.handlebarBluetooth.siriRequested() }
             self.receiver.press(control)
+        }
+        handlebarBluetooth.onModeSwitchRequested = { [weak self] reason in
+            guard let self else { return }
+            _ = self.switchHandlebarVolumeMode(to: self.handlebarModeState.mode.toggled, source: reason)
+        }
+        handlebarBluetooth.onNativeVolumeActivity = { [weak self] in
+            guard let self else { return }
+            if self.handlebarModeState.noteNativeVolumeActivity(now: ProcessInfo.processInfo.systemUptime) {
+                self.refreshVolumeModeUI()
+            }
         }
         lastSpeedVolumeAuthStatus = speedVolume.authorizationStatus
         speedVolume.onLog = { [weak self] message in self?.log(message) }
@@ -2274,6 +2372,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         secureVideoOutputPortField.placeholder = String(defaultSecurePort)
         portStatus.text = browserPortError ?? (running ? CWL("停止 CarPlay 后可修改端口。") : CWL("启动 CarPlay 后即可打开上方地址。"))
         let showsLocalOutput = modeControl.selectedSegmentIndex != 2
+        refreshVolumeModeUI()
         zeehoCard.isHidden = !showsLocalOutput || outputMode.zeehoProfile == nil
         if !running {
             let address = usesAutomaticZeehoAddress ? "自动查找仪表 IP" : "仪表 IP：\(activeZeehoAddressField.text ?? "192.168.0.1")"
@@ -3460,8 +3559,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         videoSurface.permitsDisplaySleep = false
         // A source restart must not forget a pending loss of vehicle power.
         stopPowerObservation(preserveDeadline: preservingProjectionActivity || keepVehicleNavigation)
+        handlebarModeState.clearAutoRevert()
+        stopHandlebarRevertTimer()
         handlebarBluetooth.stop()
         speedVolume.stop()
+        refreshVolumeModeUI()
         if !keepVehicleNavigation { stopVehicleProjection() }
         instrumentAutoStartGeneration = UUID()
         instrumentAutoStartSuppressed = allowInstrumentAutoRestart ? nil : instrumentAutoStartEndpoint()?.key
@@ -4641,9 +4743,11 @@ extension ReceiverViewController {
             updateZxMotoStatus(CWL("已选择 {1}", [outputMode.title]))
         }
         saveHeadUnitOutput()
+        syncHandlebarModeStateFromPreferences()
         if !running && !waitingForNetwork { modeChanged() }
         refreshNetworkSummary()
         refreshVideoOutputSummary()
+        refreshVolumeModeUI()
         updateVideoAspect()
         reloadVisibleSettings()
     }
@@ -5133,7 +5237,13 @@ extension ReceiverViewController {
             if !projectionStyle.standalone {
                 accessories += [
                     .page(CWL("车辆名称与按钮"), icon: ("car.fill", .systemTeal)) { [unowned self] in self.vehiclePage() },
-                    .page(CWL("车把按键（实验）"), icon: ("gamecontroller", .systemBlue)) { [unowned self] in self.handlebarPage() }
+                    .page(CWL("车把按键（实验）"), icon: ("gamecontroller", .systemBlue), detail: { [unowned self] in
+                        if self.outputMode == .zeehoAE6 { return CWL("仪表按键") }
+                        if let remain = self.handlebarModeState.remainingRevertSeconds(now: ProcessInfo.processInfo.systemUptime) {
+                            return CWL("{1} · {2} 秒后切回", [self.handlebarModeState.mode.shortTitle, String(remain)])
+                        }
+                        return self.handlebarModeState.mode.shortTitle
+                    }) { [unowned self] in self.handlebarPage() }
                 ]
             }
             return [
@@ -5641,15 +5751,175 @@ extension ReceiverViewController {
         }
     }
 
+    private var savedHandlebarVolumeMode: HandlebarVolumeMode {
+        let defaults = UserDefaults.standard
+        if let raw = defaults.string(forKey: handlebarPreference("mode")),
+           let mode = HandlebarVolumeMode(rawValue: raw) {
+            return mode
+        }
+        return defaults.bool(forKey: handlebarPreference("volume")) ? .carPlayControl : .nativeVolume
+    }
+
+    private func saveHandlebarVolumeMode(_ mode: HandlebarVolumeMode) {
+        let defaults = UserDefaults.standard
+        defaults.set(mode.rawValue, forKey: handlebarPreference("mode"))
+        defaults.set(mode == .carPlayControl, forKey: handlebarPreference("volume"))
+    }
+
+    private var handlebarSwitchGesture: HandlebarModeSwitchGesture {
+        let defaults = UserDefaults.standard
+        if let raw = defaults.string(forKey: handlebarPreference("switchGesture")),
+           let gesture = HandlebarModeSwitchGesture(rawValue: raw) {
+            return gesture
+        }
+        return .alternatePair
+    }
+
+    private var handlebarAutoRevertSeconds: Int {
+        let value = UserDefaults.standard.integer(forKey: handlebarPreference("autoRevertSeconds"))
+        return max(0, value)
+    }
+
+    private func syncHandlebarModeStateFromPreferences() {
+        stopHandlebarRevertTimer()
+        handlebarModeState = HandlebarVolumeModeState(
+            mode: savedHandlebarVolumeMode,
+            autoRevertSeconds: handlebarAutoRevertSeconds
+        )
+    }
+
+    private func startHandlebarRevertTimerIfNeeded() {
+        guard handlebarModeState.isAutoRevertArmed else {
+            stopHandlebarRevertTimer()
+            return
+        }
+        guard handlebarRevertTimer == nil else { return }
+        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            if self.handlebarModeState.tick(now: now) {
+                self.stopHandlebarRevertTimer()
+                self.saveHandlebarVolumeMode(.carPlayControl)
+                self.refreshHandlebarBluetooth()
+                self.refreshVolumeModeUI()
+                self.reloadVisibleSettings()
+                if UIApplication.shared.applicationState == .active {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                }
+                self.log(CWL("蓝牙音量键：空闲超时，已自动切回「CarPlay 按键」模式"))
+            } else {
+                self.refreshVolumeModeUI()
+            }
+        }
+        handlebarRevertTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func stopHandlebarRevertTimer() {
+        handlebarRevertTimer?.invalidate()
+        handlebarRevertTimer = nil
+    }
+
+    @objc private func handleVolumeModeCardSwipe(_ recognizer: UISwipeGestureRecognizer) {
+        let next = handlebarModeState.mode.toggled
+        _ = switchHandlebarVolumeMode(to: next, source: CWL("滑动手势"))
+    }
+
+    private func revealHandlebarSettings() {
+        view.endEditing(true)
+        if let navigation = settingsNavigation {
+            navigation.popToRootViewController(animated: false)
+            navigation.pushViewController(handlebarPage(), animated: true)
+            return
+        }
+        revealSettings()
+        settingsNavigation?.pushViewController(handlebarPage(), animated: false)
+    }
+
+    @discardableResult
+    func handleVolumeModeCommand(_ command: VolumeModeCommand, source: String) -> String {
+        loadViewIfNeeded()
+        let target: HandlebarVolumeMode
+        switch command {
+        case .toggle: target = handlebarModeState.mode.toggled
+        case .carPlayControl: target = .carPlayControl
+        case .nativeVolume: target = .nativeVolume
+        }
+        return switchHandlebarVolumeMode(to: target, source: source)
+    }
+
+    @discardableResult
+    func switchHandlebarVolumeMode(to newMode: HandlebarVolumeMode, source: String, allowAutoRevert: Bool = true) -> String {
+        guard outputMode != .zeehoAE6 else {
+            return CWL("当前档位使用极核仪表按键，不支持蓝牙音量键模式切换。")
+        }
+        handlebarModeState.autoRevertSeconds = handlebarAutoRevertSeconds
+        let now = ProcessInfo.processInfo.systemUptime
+        let changed = handlebarModeState.setMode(newMode, now: now, allowAutoRevert: allowAutoRevert && running)
+        saveHandlebarVolumeMode(newMode)
+        if handlebarModeState.isAutoRevertArmed {
+            startHandlebarRevertTimerIfNeeded()
+        } else {
+            stopHandlebarRevertTimer()
+        }
+        refreshHandlebarBluetooth()
+        refreshVolumeModeUI()
+        reloadVisibleSettings()
+        if changed, UIApplication.shared.applicationState == .active {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+        let message: String
+        if let remain = handlebarModeState.remainingRevertSeconds(now: now) {
+            message = CWL("已切换为「{1}」（{2} 秒无操作后自动切回 CarPlay 按键）", [newMode.title, String(remain)])
+        } else {
+            message = CWL("已切换为「{1}」", [newMode.title])
+        }
+        if changed {
+            log(CWL("蓝牙音量键模式（{1}）：{2}", [source, message]))
+        }
+        return message
+    }
+
+    private func refreshVolumeModeUI() {
+        let shouldShow = modeControl.selectedSegmentIndex == 1 && outputMode != .zeehoAE6 && !projectionStyle.standalone
+        volumeModeCard.isHidden = !shouldShow
+        let mode = handlebarModeState.mode
+        let targetIndex = mode == .carPlayControl ? 1 : 0
+        if volumeModeControl.selectedSegmentIndex != targetIndex {
+            volumeModeControl.selectedSegmentIndex = targetIndex
+        }
+        volumeModeIcon.image = UIImage(systemName: mode == .carPlayControl ? "gamecontroller.fill" : "speaker.wave.2.fill")
+        volumeModeIcon.tintColor = mode == .carPlayControl ? .systemBlue : .systemGreen
+        let remain = handlebarModeState.remainingRevertSeconds(now: ProcessInfo.processInfo.systemUptime)
+        volumeModeCancelRevertButton.isHidden = remain == nil
+        let gesture = handlebarSwitchGesture
+        var parts: [String] = []
+        if mode == .carPlayControl {
+            parts.append(CWL("当前：CarPlay 按键控制（音量自动保持原值，互不干扰）"))
+        } else if let remain {
+            parts.append(CWL("当前：原车调音量（{1} 秒后自动切回 CarPlay 按键）", [String(remain)]))
+        } else {
+            parts.append(CWL("当前：原车调音量（不拦截音量键，不触发 CarPlay 操作）"))
+        }
+        if gesture != .off {
+            parts.append(CWL("手势：{1} · 可左右滑本卡片切换", [gesture.title]))
+        } else {
+            parts.append(CWL("可左右滑本卡片切换"))
+        }
+        volumeModeStatusLabel.text = parts.joined(separator: "\n")
+    }
+
     private func refreshHandlebarBluetooth() {
         guard running, modeControl.selectedSegmentIndex == 1, outputMode != .zeehoAE6 else {
             handlebarBluetooth.stop()
-        speedVolume.stop(); return
+            return
         }
         handlebarBluetooth.update(
-            volume: UserDefaults.standard.bool(forKey: handlebarPreference("volume")),
+            mode: handlebarModeState.mode,
             actions: handlebarActions,
             restoreVolume: UserDefaults.standard.object(forKey: handlebarPreference("restoreVolume")) as? Bool ?? true,
+            switchGesture: handlebarSwitchGesture,
+            keepNativeObserverForAutoRevert: handlebarModeState.isAutoRevertArmed,
             host: view)
     }
 
@@ -5658,7 +5928,45 @@ extension ReceiverViewController {
             if outputMode == .zeehoAE6 {
                 return [SettingsSection(footer: CWL("当前档位使用极核仪表按键。上下键移动焦点，确认键选择，长按确认唤出 Siri。"), [])]
             }
-            let volume = savedSwitch(handlebarPreference("volume")) { [weak self] _ in self?.refreshHandlebarBluetooth() }
+            let modes = HandlebarVolumeMode.allCases
+            let modeMenu = ChoiceMenu(items: modes.map(\.title), wrapsTitle: true)
+            modeMenu.selectedSegmentIndex = modes.firstIndex(of: handlebarModeState.mode) ?? 0
+            modeMenu.addAction(UIAction { [weak self, weak modeMenu] _ in
+                guard let self, let modeMenu, modes.indices.contains(modeMenu.selectedSegmentIndex) else { return }
+                _ = self.switchHandlebarVolumeMode(to: modes[modeMenu.selectedSegmentIndex], source: CWL("设置页"))
+            }, for: .valueChanged)
+
+            let gestures = HandlebarModeSwitchGesture.allCases
+            let gestureKey = handlebarPreference("switchGesture")
+            let gestureMenu = ChoiceMenu(items: gestures.map(\.title), wrapsTitle: true)
+            gestureMenu.selectedSegmentIndex = gestures.firstIndex(of: handlebarSwitchGesture) ?? 1
+            gestureMenu.addAction(UIAction { [weak self, weak gestureMenu] _ in
+                guard let self, let gestureMenu, gestures.indices.contains(gestureMenu.selectedSegmentIndex) else { return }
+                UserDefaults.standard.set(gestures[gestureMenu.selectedSegmentIndex].rawValue, forKey: gestureKey)
+                self.refreshHandlebarBluetooth()
+                self.refreshVolumeModeUI()
+                self.reloadVisibleSettings()
+            }, for: .valueChanged)
+
+            let revertOptions = HandlebarVolumeModeState.autoRevertOptions
+            let revertKey = handlebarPreference("autoRevertSeconds")
+            let revertMenu = ChoiceMenu(items: revertOptions.map { $0 == 0 ? CWL("关闭") : CWL("{1} 秒", [String($0)]) }, wrapsTitle: true)
+            revertMenu.selectedSegmentIndex = revertOptions.firstIndex(of: handlebarAutoRevertSeconds) ?? 0
+            revertMenu.addAction(UIAction { [weak self, weak revertMenu] _ in
+                guard let self, let revertMenu, revertOptions.indices.contains(revertMenu.selectedSegmentIndex) else { return }
+                let seconds = revertOptions[revertMenu.selectedSegmentIndex]
+                UserDefaults.standard.set(seconds, forKey: revertKey)
+                self.handlebarModeState.updateAutoRevertSeconds(seconds, now: ProcessInfo.processInfo.systemUptime)
+                if self.handlebarModeState.isAutoRevertArmed {
+                    self.startHandlebarRevertTimerIfNeeded()
+                } else {
+                    self.stopHandlebarRevertTimer()
+                }
+                self.refreshHandlebarBluetooth()
+                self.refreshVolumeModeUI()
+                self.reloadVisibleSettings()
+            }, for: .valueChanged)
+
             let restore = savedSwitch(handlebarPreference("restoreVolume"), defaultValue: true) { [weak self] _ in
                 self?.refreshHandlebarBluetooth()
             }
@@ -5685,11 +5993,18 @@ extension ReceiverViewController {
             let slider = MPVolumeView()
             slider.showsRouteButton = false
             slider.heightAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
-            var sections = [SettingsSection(headUnitOutput.selectedTitle, footer: CWL("设置按档位保存。经典模式单击上下移动，双击确认或返回。Siri＋主页模式下，单击音量＋唤出 Siri，单击音量－回主页。"), [
-                .control(CWL("音量键控制"), icon: ("speaker.wave.2", .systemBlue), volume),
-                .control(CWL("按键映射"), icon: ("checkmark.circle", .systemBlue), mapping),
-                .control(CWL("音量自动拨回"), icon: ("arrow.uturn.backward.circle", .systemBlue), restore)
-            ])]
+
+            var sections: [SettingsSection] = [
+                SettingsSection(headUnitOutput.selectedTitle, footer: CWL("两种模式完全独立、互不干扰：「原车调音量」模式下直接调节音量，绝不触发 CarPlay 按键；「CarPlay 按键」模式下把音量键映射为 CarPlay 操作并保持音量稳定。设置按车型档位独立保存。"), [
+                    .control(CWL("当前模式"), icon: ("arrow.left.arrow.right.circle", .systemBlue), modeMenu),
+                    .control(CWL("手势切换模式"), icon: ("hand.tap", .systemIndigo), gestureMenu),
+                    .control(CWL("调音量后自动切回"), icon: ("timer", .systemOrange), revertMenu)
+                ]),
+                SettingsSection(CWL("CarPlay 按键设置"), footer: CWL("经典模式单击上下移动，双击确认或返回。Siri＋主页模式下，单击音量＋唤出 Siri，单击音量－回主页。启用手势切换时，双击设为不映射也会短等手势窗口以防误触。"), [
+                    .control(CWL("按键映射"), icon: ("checkmark.circle", .systemBlue), mapping),
+                    .control(CWL("音量自动拨回"), icon: ("arrow.uturn.backward.circle", .systemBlue), restore)
+                ])
+            ]
             if handlebarMapping == .custom {
                 let available: [CarPlayControl?] = [nil] + CarPlayControl.allCases.map(Optional.some)
                 let actions = customHandlebarActions()
@@ -5704,9 +6019,12 @@ extension ReceiverViewController {
                     }, for: .valueChanged)
                     return SettingsRow.control(gesture.title, menu)
                 }
-                sections.append(SettingsSection(CWL("自定义按键"), footer: CWL("双击设为不映射时，对应的单击立即执行。"), rows))
+                sections.append(SettingsSection(CWL("自定义按键"), footer: CWL("双击设为不映射时，关闭手势切换后单击将立即执行。"), rows))
             }
-            sections.append(SettingsSection(CWL("系统音量"), footer: CWL("启用自动拨回时沿用当前音量。若已到 0% 或 100%，向内调约两档，按键后回到该音量。需要手动调音量时，先关闭自动拨回。"), [.view(slider)]))
+            sections.append(SettingsSection(CWL("快捷指令与系统音量"), footer: CWL("可在系统「快捷指令」中搜索「切换音量键模式」「切到 CarPlay 按键模式」「切到原车调音量模式」（支持操作按钮/轻点背面后台运行），或打开 carwithin://volume-mode/toggle、/carplay、/native。"), [
+                .guide(CWL("快捷指令 / URL Scheme"), icon: ("command", .systemPurple), "carwithin://volume-mode/toggle · /carplay · /native"),
+                .view(slider)
+            ]))
             return sections
         }
     }

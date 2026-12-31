@@ -42,6 +42,8 @@ final class HandlebarBluetoothControl {
 
     var onControl: ((CarPlayControl) -> Void)?
     var onLog: ((String) -> Void)?
+    var onModeSwitchRequested: ((String) -> Void)?
+    var onNativeVolumeActivity: (() -> Void)?
 
     private struct VolumeWrite {
         let id = UUID()
@@ -65,54 +67,43 @@ final class HandlebarBluetoothControl {
     private var siriProbeDeadline: TimeInterval = 0
     private var lastVolumeSample: Float?
     private var lastAudioState: String?
+    private var mode: HandlebarVolumeMode = .nativeVolume
+    private var switchGesture: HandlebarModeSwitchGesture = .alternatePair
+    private var restoreVolumeEnabled = true
     private var actions: Actions = .navigation
-    private var pendingVolumeTap: (id: UUID, up: Bool, work: DispatchWorkItem)?
+    private var gestureEngine = HandlebarVolumeGestureEngine()
+    private var pendingTapWork: (id: UUID, work: DispatchWorkItem)?
 
-    func update(volume: Bool, actions: Actions, restoreVolume: Bool, host: UIView) {
-        if self.actions != actions {
-            pendingVolumeTap?.work.cancel()
-            pendingVolumeTap = nil
+    func update(
+        mode: HandlebarVolumeMode,
+        actions: Actions,
+        restoreVolume: Bool,
+        switchGesture: HandlebarModeSwitchGesture,
+        keepNativeObserverForAutoRevert: Bool,
+        host: UIView
+    ) {
+        if self.mode != mode || self.actions != actions || self.switchGesture != switchGesture {
+            cancelPendingTap()
+            gestureEngine.reset()
+            self.mode = mode
             self.actions = actions
+            self.switchGesture = switchGesture
         }
-        guard volume else { stop(); return }
-        let outputs = audio.currentRoute.outputs
-        let route = outputs.first { $0.portType == .bluetoothA2DP || $0.portType == .bluetoothHFP }
-        if route == nil, siriProbe != nil {
+        self.restoreVolumeEnabled = restoreVolume
+
+        if mode == .nativeVolume {
+            endSiriProbe()
             clearVolumeRestore()
-            logSiriAudioState()
+            guard switchGesture != .off || keepNativeObserverForAutoRevert else {
+                stop()
+                return
+            }
+            guard ensureBluetoothRouteObservation(allowSiriProbeRetention: false) else { return }
             return
         }
-        if routeID != route?.uid {
-            if siriProbe != nil {
-                clearVolumeRestore()
-                pendingVolumeTap?.work.cancel()
-                pendingVolumeTap = nil
-                lastVolumeSample = audio.outputVolume
-            } else {
-                stop()
-            }
-            routeID = route?.uid
-        }
-        guard routeID != nil else { return }
 
-        if volumeObservation == nil {
-            let observationID = UUID()
-            self.observationID = observationID
-            volumeObservation = audio.observe(\.outputVolume, options: [.old, .new]) { [weak self] _, change in
-                guard let old = change.oldValue, let new = change.newValue, abs(new - old) > 0.004 else { return }
-                DispatchQueue.main.async {
-                    guard let self, self.observationID == observationID,
-                          self.hasCurrentRoute || self.siriProbe != nil else { return }
-                    if self.siriProbe != nil {
-                        // Polling and KVO can report the same change. Sample the live value once.
-                        self.logSiriAudioState()
-                        self.sampleSiriVolume(source: "KVO")
-                    } else {
-                        self.volumeChanged(from: old, to: new)
-                    }
-                }
-            }
-        }
+        // CarPlay control mode
+        guard ensureBluetoothRouteObservation(allowSiriProbeRetention: true) else { return }
         guard restoreVolume else {
             clearVolumeRestore()
             return
@@ -132,9 +123,51 @@ final class HandlebarBluetoothControl {
         }
     }
 
+    private func ensureBluetoothRouteObservation(allowSiriProbeRetention: Bool) -> Bool {
+        let outputs = audio.currentRoute.outputs
+        let route = outputs.first { $0.portType == .bluetoothA2DP || $0.portType == .bluetoothHFP }
+        if route == nil, allowSiriProbeRetention, siriProbe != nil {
+            clearVolumeRestore()
+            logSiriAudioState()
+            return false
+        }
+        if routeID != route?.uid {
+            if allowSiriProbeRetention, siriProbe != nil {
+                clearVolumeRestore()
+                cancelPendingTap()
+                gestureEngine.reset()
+                lastVolumeSample = audio.outputVolume
+            } else {
+                stop()
+            }
+            routeID = route?.uid
+        }
+        guard routeID != nil else { return false }
+
+        if volumeObservation == nil {
+            let observationID = UUID()
+            self.observationID = observationID
+            volumeObservation = audio.observe(\.outputVolume, options: [.old, .new]) { [weak self] _, change in
+                guard let old = change.oldValue, let new = change.newValue, abs(new - old) > 0.004 else { return }
+                DispatchQueue.main.async {
+                    guard let self, self.observationID == observationID,
+                          self.hasCurrentRoute || self.siriProbe != nil else { return }
+                    if self.mode == .carPlayControl, self.siriProbe != nil {
+                        // Polling and KVO can report the same change. Sample the live value once.
+                        self.logSiriAudioState()
+                        self.sampleSiriVolume(source: "KVO")
+                    } else {
+                        self.volumeChanged(from: old, to: new)
+                    }
+                }
+            }
+        }
+        return true
+    }
+
     /// Retain the already-enabled Bluetooth listener through Siri's temporary audio changes.
     func siriRequested() {
-        guard volumeObservation != nil, hasCurrentRoute else { return }
+        guard mode == .carPlayControl, volumeObservation != nil, hasCurrentRoute else { return }
         siriProbeDeadline = ProcessInfo.processInfo.systemUptime + 15
         lastVolumeSample = audio.outputVolume
         lastAudioState = nil
@@ -148,7 +181,7 @@ final class HandlebarBluetoothControl {
     }
 
     private func pollSiriVolume() {
-        guard ProcessInfo.processInfo.systemUptime < siriProbeDeadline else {
+        guard mode == .carPlayControl, ProcessInfo.processInfo.systemUptime < siriProbeDeadline else {
             endSiriProbe()
             if !hasCurrentRoute { stop() }
             return
@@ -201,7 +234,7 @@ final class HandlebarBluetoothControl {
     func adoptExternalVolumeAnchor(_ target: Float) {
         let clamped = min(max(target, 0), 1)
         let current = audio.outputVolume
-        if anchor != nil {
+        if mode == .carPlayControl, anchor != nil {
             anchor = interiorVolume(clamped)
         }
         volumeWrite = VolumeWrite(from: current, target: clamped)
@@ -219,8 +252,13 @@ final class HandlebarBluetoothControl {
         clearVolumeRestore()
         volumeObservation?.invalidate()
         volumeObservation = nil
-        pendingVolumeTap?.work.cancel()
-        pendingVolumeTap = nil
+        cancelPendingTap()
+        gestureEngine.reset()
+    }
+
+    private func cancelPendingTap() {
+        pendingTapWork?.work.cancel()
+        pendingTapWork = nil
     }
 
     private var hasCurrentRoute: Bool {
@@ -243,15 +281,79 @@ final class HandlebarBluetoothControl {
 
     private func volumeChanged(from old: Float, to new: Float) {
         if let write = volumeWrite, write.matches(from: old, to: new) {
-            anchor = new
+            if mode == .carPlayControl, anchor != nil {
+                anchor = new
+            }
             volumeWrite = nil
             return
         }
-        if let anchor { restore(to: anchor) }
-        handleVolumeTap(up: new > old)
+
+        let up = new > old
+        let now = ProcessInfo.processInfo.systemUptime
+
+        if mode == .nativeVolume {
+            let result = gestureEngine.ingestNativeTap(up: up, now: now, gesture: switchGesture)
+            if result == .toggleMode {
+                onModeSwitchRequested?(CWL("音量键手势"))
+            } else {
+                onNativeVolumeActivity?()
+            }
+            return
+        }
+
+        // CarPlay control mode
+        let hasDoubleCurrent = actions.values[up ? .doubleUp : .doubleDown] != nil
+        let hasDoubleOpposite = actions.values[up ? .doubleDown : .doubleUp] != nil
+        let result = gestureEngine.ingestCarPlayTap(
+            up: up,
+            now: now,
+            hasDoubleForCurrent: hasDoubleCurrent,
+            hasDoubleForOpposite: hasDoubleOpposite,
+            gesture: switchGesture
+        )
+        cancelPendingTap()
+
+        if result.toggleMode {
+            onModeSwitchRequested?(CWL("音量键手势"))
+            return
+        }
+
+        dispatchCarPlayEvents(result.events)
+
+        if let delay = result.pendingDelay {
+            let atBoundary = (new <= 0.004 || new >= 0.996)
+            if restoreVolumeEnabled, atBoundary, hasDoubleCurrent, let anchor {
+                restore(to: anchor)
+            }
+            let id = UUID()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.pendingTapWork?.id == id else { return }
+                self.pendingTapWork = nil
+                guard self.mode == .carPlayControl, self.hasCurrentRoute else { return }
+                let flushed = self.gestureEngine.flushCarPlayTimeout(now: ProcessInfo.processInfo.systemUptime)
+                self.dispatchCarPlayEvents(flushed)
+                if let anchor = self.anchor { self.restore(to: anchor) }
+            }
+            pendingTapWork = (id, work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        } else if let anchor {
+            restore(to: anchor)
+        }
+    }
+
+    private func dispatchCarPlayEvents(_ events: [HandlebarVolumeGestureEngine.CarPlayTapEvent]) {
+        for event in events {
+            switch event {
+            case .single(let up):
+                if let control = actions.values[up ? .up : .down] { onControl?(control) }
+            case .double(let up):
+                if let control = actions.values[up ? .doubleUp : .doubleDown] { onControl?(control) }
+            }
+        }
     }
 
     private func restore(to target: Float) {
+        guard mode == .carPlayControl else { return }
         let current = audio.outputVolume
         guard abs(current - target) > 0.004 else { return }
         let write = VolumeWrite(from: current, target: target)
@@ -260,14 +362,14 @@ final class HandlebarBluetoothControl {
             writeThroughVolumeView(target)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [weak self] in
-            guard let self, self.hasCurrentRoute, self.volumeWrite?.id == write.id else { return }
+            guard let self, self.mode == .carPlayControl, self.hasCurrentRoute, self.volumeWrite?.id == write.id else { return }
             if abs(self.audio.outputVolume - target) >= 0.022 {
                 self.writeThroughVolumeView(target)
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) { [weak self] in
                 guard let self, self.volumeWrite?.id == write.id else { return }
                 self.volumeWrite = nil
-                if abs(self.audio.outputVolume - target) >= 0.022 {
+                if self.mode == .carPlayControl, abs(self.audio.outputVolume - target) >= 0.022 {
                     self.onLog?("车把音量键：系统未应用音量拨回")
                 }
             }
@@ -282,31 +384,5 @@ final class HandlebarBluetoothControl {
 
     private func findSlider(in view: UIView) -> UISlider? {
         (view as? UISlider) ?? view.subviews.lazy.compactMap { self.findSlider(in: $0) }.first
-    }
-
-    private func handleVolumeTap(up: Bool) {
-        let single = actions.values[up ? .up : .down]
-        let double = actions.values[up ? .doubleUp : .doubleDown]
-        if let previous = pendingVolumeTap {
-            previous.work.cancel()
-            pendingVolumeTap = nil
-            if previous.up == up, let double {
-                onControl?(double)
-                return
-            }
-            if let previousSingle = actions.values[previous.up ? .up : .down] { onControl?(previousSingle) }
-        }
-        guard double != nil else {
-            if let single { onControl?(single) }
-            return
-        }
-        let id = UUID()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, self.pendingVolumeTap?.id == id else { return }
-            self.pendingVolumeTap = nil
-            if self.hasCurrentRoute, let single { self.onControl?(single) }
-        }
-        pendingVolumeTap = (id, up, work)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.28, execute: work)
     }
 }

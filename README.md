@@ -2,7 +2,7 @@
 
 [![Platform: iOS 16.0+](https://img.shields.io/badge/iOS-16.0%2B-blue)](#下载与安装) [![Release](https://img.shields.io/github/v/release/xiaoming-crypto/carwithin-yadea?label=release)](https://github.com/xiaoming-crypto/carwithin-yadea/releases/latest) [![Upstream](https://img.shields.io/badge/upstream-xmz28%2FCarWithin-lightgrey)](https://github.com/xmz28/CarWithin)
 
-基于上游 [xmz28/CarWithin](https://github.com/xmz28/CarWithin) 同步维护的 **雅迪 5 寸仪表优化分支**。完整保留上游同机 CarPlay、浏览器 / CarLife / AirPlay 输出、灵动岛实时活动、多品牌摩托与电动车仪表及 BMS 电池卡片等能力，并针对雅迪 5 寸实车骑行场景做了全面重构与稳定性优化。
+基于上游 [xmz28/CarWithin](https://github.com/xmz28/CarWithin)（当前基线 **1.4.1**）同步维护的 **雅迪 5 寸仪表优化分支**。完整保留上游同机 CarPlay、兼容/混合模式与 GPS 数字仪表、随车自动化、浏览器 / CarLife / AirPlay 输出、灵动岛实时活动、多品牌摩托与电动车仪表及 BMS 电池卡片等能力，并针对雅迪 5 寸实车骑行场景做了全面重构与稳定性优化。
 
 ---
 
@@ -29,6 +29,10 @@
   - 后台保持下的离车待机与回车自动续投。
 - **按车速自动调节媒体音量（设置 → 声音）**
   - 投屏期间实时监测 GPS 车速（支持锁屏后台），默认 **车速 ≤ 10 km/h 自动调至 20%**、**车速回升至 ≥ 12 km/h 自动调至 70%**，带 2 km/h 防抖回差避免等红灯反复跳变；支持自定义触发车速与高低速目标音量。
+- **蓝牙音量键双模式独立隔离（解决 Issue #1）**
+  - 将 **「原车调音量」** 与 **「CarPlay 按键」** 拆分为两个完全独立、互不干扰的模式：原车调音量模式下绝不拦截音量键、不拨回音量、不触发 CarPlay 按键；CarPlay 按键模式下专注映射按键并保持音量锚点稳定；
+  - 提供 **主界面一键分段切换卡片**、**卡片左右滑切换**、**硬件音量键交替手势切换**（支持 `关闭` / `快按 音量＋/－ 交替` / `交替连按 3 下`）、**快捷指令**（`切换音量键模式` / `切到 CarPlay 按键模式` / `切到原车调音量模式`，支持操作按钮与轻点背面后台运行）及 **URL Scheme**（`carwithin://volume-mode/toggle`、`/carplay`、`/native`）；
+  - 可选 **「调音量后自动切回」**（关闭 / 5 / 10 / 15 / 30 秒），每次手动调音量自动续期倒计时，并支持一键取消保持原车模式。
 - **每日自动追平上游 + App 内 OTA**
   - GitHub Actions 每日检查 `xmz28/CarWithin` 主线更新，自动合入并触发 Mac 云端编译 `.ipa` 与 `ios-update.json` 发布到 Releases；
   - App 内「设置 → 关于 → 检查更新」直接检测本仓库最新版本，一键下载 IPA 供签名升级。

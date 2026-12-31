@@ -98,6 +98,8 @@ def select_upstream_highlights(commits: list[tuple[str, str]], limit: int = 12) 
 
 def human_label(subject: str) -> str:
     lower = subject.lower()
+    if "音量键" in lower or "volume mode" in lower or "volume-mode" in lower:
+        return "独立蓝牙音量键模式"
     if "speed-based automatic media volume" in lower or "speed auto-volume" in lower:
         return "随速音量优化"
     if "dynamic changelog" in lower or "release notes" in lower:
