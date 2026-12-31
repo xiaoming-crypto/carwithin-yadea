@@ -40,8 +40,12 @@ def trial(path, scenario=""):
                 latency = r['after_ready']
         elif event == 'phone' and r['report']['event'] == 'requestHome':
             events.append([t, '请求返回主屏'])
-        elif event == 'phone' and r['report'].get('pageCheck') and r['report']['event'] == 'playing':
+        elif event == 'phone' and r['report'].get('pageCheck') and r['report']['event'] in ('playing', 'silentStopped'):
             events.append([t, 'CarPlay 切页指令'])
+        elif event in ('audioPause', 'audioReturn'):
+            events.append([t, '模拟音频中断开始' if event == 'audioPause' else '模拟音频中断结束'])
+        elif event == 'listenerDefunct':
+            events.append([t, '模拟系统监听失效 -65569'])
         elif event in ('sourceStall', 'sourceRestored'):
             events.append([t, '冻结旧视频源' if event == 'sourceStall' else '收到新源首个关键帧'])
         elif event == 'wifi_return':

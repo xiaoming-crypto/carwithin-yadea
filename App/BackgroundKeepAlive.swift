@@ -1,4 +1,28 @@
 import AVFoundation
+#if canImport(CallKit) && !targetEnvironment(macCatalyst)
+import CallKit
+
+/// Observe only whether any call is in progress. No control or dialing actions.
+final class ProjectionCallMonitor: NSObject, CXCallObserverDelegate {
+    private let observer = CXCallObserver()
+    var hasCall: Bool { observer.calls.contains { !$0.hasEnded } }
+    var changed: ((Bool) -> Void)?
+
+    override init() {
+        super.init()
+        observer.setDelegate(self, queue: .main)
+    }
+
+    func callObserver(_ callObserver: CXCallObserver, callChanged call: CXCall) {
+        changed?(hasCall)
+    }
+}
+#else
+final class ProjectionCallMonitor {
+    var hasCall: Bool { false }
+    var changed: ((Bool) -> Void)?
+}
+#endif
 
 /// Keeps CarWithin running after the user leaves the app or locks the phone.
 ///
@@ -27,6 +51,7 @@ final class BackgroundKeepAlive {
     private(set) var isRunning = false
     var isPlaying: Bool { player?.isPlaying == true }
     var onLog: ((String) -> Void)?
+    var audioBusy: () -> Bool = { false }
 
     private static let lock = NSLock()
     private static var holding = false
@@ -39,6 +64,7 @@ final class BackgroundKeepAlive {
 
     @discardableResult
     func start() -> Bool {
+        guard !audioBusy() else { return false }
         if isRunning {
             // A route change can stop playback just before the app is suspended.
             // Do not wait for the two-second watchdog after leaving the foreground.
@@ -50,12 +76,6 @@ final class BackgroundKeepAlive {
         isRunning = true; restarts = 0
         let center = NotificationCenter.default
         observers = [
-            center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
-                guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-                      AVAudioSession.InterruptionType(rawValue: raw) == .ended else { return }
-                // Resume whether or not iOS sets shouldResume: staying silent means being suspended.
-                self?.revive(reason: CWL("音频中断结束"))
-            },
             center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
                 // Every player is invalid after a media services reset; build a new one.
                 self?.player = nil
@@ -77,6 +97,10 @@ final class BackgroundKeepAlive {
         return true
     }
 
+    #if DEBUG
+    func pauseForLab() { player?.pause() }
+    #endif
+
     func stop() {
         guard isRunning else { return }
         isRunning = false
@@ -91,7 +115,7 @@ final class BackgroundKeepAlive {
     }
 
     private func revive(reason: String) {
-        guard isRunning else { return }
+        guard isRunning, !audioBusy() else { return }
         restarts += 1
         let ok = play(reason: reason)
         // Log the first few and then every 10th so a flapping session cannot flood the log.

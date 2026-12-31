@@ -97,6 +97,7 @@ final class VideoOutputServer {
     private let maximumReplayFrames = 45
     var onLog: ((String) -> Void)?
     var onState: ((String) -> Void)?
+    var onHTTPPort: ((UInt16?) -> Void)?
     /// Source id (one per viewer) and every finger it holds, normalized; empty releases them.
     var onTouches: ((String, [TouchPoint]) -> Void)?
     var onControl: ((CarPlayControl) -> Void)?
@@ -235,11 +236,7 @@ final class VideoOutputServer {
                 self.updatePrimaryDisplay(force: true)
             }
         }
-        // Small frame tails and control replies must not wait for Nagle.
-        let tcp = NWProtocolTCP.Options(); tcp.noDelay = true
-        let plain = NWParameters(tls: nil, tcp: tcp)
-        plain.allowLocalEndpointReuse = true
-        listener = makeListener(port: port, parameters: plain, secure: false, run: run)
+        listener = httpListener(port: port, run: run)
         guard let securePort else { return }
         do {
             let addresses = ReceiverConfiguration.localIPv4Addresses()
@@ -261,6 +258,14 @@ final class VideoOutputServer {
         } catch { report(CWL("低延迟 HTTPS 接收页未开启：{1}", [String(describing: error.localizedDescription)])) }
     }
 
+    private func httpListener(port: UInt16, run: UUID) -> NWListener? {
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        let plain = NWParameters(tls: nil, tcp: tcp)
+        plain.allowLocalEndpointReuse = true
+        return makeListener(port: port, parameters: plain, secure: false, run: run)
+    }
+
     private func makeListener(port: UInt16, parameters: NWParameters, secure: Bool, run: UUID) -> NWListener? {
         let name = hls == nil ? (secure ? CWL("低延迟 HTTPS 接收页") : CWL("浏览器接收页")) : CWL("AirPlay 播放服务")
         guard let endpointPort = NWEndpoint.Port(rawValue: port) else { report(CWL("{1}端口无效", [String(describing: name)])); return nil }
@@ -269,12 +274,23 @@ final class VideoOutputServer {
             candidate.stateUpdateHandler = { [weak self, weak candidate] state in
                 guard let self, let candidate, self.generation == run,
                       self.listener === candidate || self.secureListener === candidate else { return }
+                if case .failed(.posix(.EADDRINUSE)) = state,
+                   let alternate = BrowserHTTP.alternate(port: port, https: self.securePort,
+                                                         secure: secure, airPlay: self.hls != nil) {
+                    candidate.cancel()
+                    self.notifyHTTPPort(nil)
+                    self.report(CWL("HTTP 端口 80 已被占用，本次尝试端口 {1}。", [String(alternate)]))
+                    self.listener = self.httpListener(port: alternate, run: run)
+                    return
+                }
                 switch state {
-                case .ready: self.report(CWL("{1}已开启，端口 {2}", [String(describing: name), String(describing: port)]))
+                case .ready:
+                    if !secure, self.hls == nil { self.notifyHTTPPort(port) }
+                    self.report(CWL("{1}已开启，端口 {2}", [String(describing: name), String(describing: port)]))
                 case .failed(let error):
                     self.report(CWL("{1}启动失败：{2}", [String(describing: name), String(describing: error.localizedDescription)]))
                     candidate.cancel()
-                    if secure { self.secureListener = nil; self.securePort = nil; self.httpsRoot = nil } else { self.listener = nil }
+                    if secure { self.secureListener = nil; self.securePort = nil; self.httpsRoot = nil } else { self.listener = nil; self.notifyHTTPPort(nil) }
                 default: break
                 }
             }
@@ -810,7 +826,13 @@ final class VideoOutputServer {
     }
     #endif
 
+    private func notifyHTTPPort(_ port: UInt16?) {
+        let callback = onHTTPPort
+        DispatchQueue.main.async { callback?(port) }
+    }
+
     private func stopOnQueue() {
+        notifyHTTPPort(nil)
         lastPictureUs = nil
         reportedStaleBrowserSource = false
         hlsKeyframeTimer?.cancel(); hlsKeyframeTimer = nil
@@ -878,4 +900,45 @@ final class VideoOutputServer {
             }
         }
     }
+}
+
+import dnssd
+
+/// Publish only a unique IPv4 host record on the Wi-Fi interface. No device rename.
+final class BrowserLocalAlias {
+    private var connection: DNSServiceRef?
+    private var status: ((DNSServiceErrorType) -> Void)?
+
+    func start(address: String, host: String, queue: DispatchQueue, status: @escaping (DNSServiceErrorType) -> Void) {
+        stop()
+        let index = if_nametoindex("en0")
+        var ip = in_addr()
+        guard index != 0, inet_pton(AF_INET, address, &ip) == 1 else {
+            status(Int32(kDNSServiceErr_BadInterfaceIndex))
+            return
+        }
+        self.status = status
+        var error = DNSServiceCreateConnection(&connection)
+        guard error == 0, let connection else { status(error); return }
+        error = DNSServiceSetDispatchQueue(connection, queue)
+        if error == 0 {
+            var record: DNSRecordRef?
+            error = DNSServiceRegisterRecord(connection, &record, DNSServiceFlags(kDNSServiceFlagsUnique),
+                index, host + ".", UInt16(kDNSServiceType_A), UInt16(kDNSServiceClass_IN), 4, &ip, 30,
+                { _, _, _, code, context in
+                    guard let context else { return }
+                    let owner = Unmanaged<BrowserLocalAlias>.fromOpaque(context).takeUnretainedValue()
+                    owner.status?(code)
+                }, Unmanaged.passUnretained(self).toOpaque())
+        }
+        if error != 0 { stop(); status(error) }
+    }
+
+    func stop() {
+        if let connection { DNSServiceRefDeallocate(connection) }
+        connection = nil
+        status = nil
+    }
+
+    deinit { stop() }
 }

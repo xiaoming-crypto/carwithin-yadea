@@ -45,6 +45,8 @@ final class InstrumentLab {
     let preset: Int
     let duration: Int
     let startedAt = ProcessInfo.processInfo.systemUptime
+    let defunctListener = ProcessInfo.processInfo.arguments.contains("--lab-defunct-listener")
+    let stallOnly = ProcessInfo.processInfo.arguments.contains("--lab-stall-only")
     let stallSource = ProcessInfo.processInfo.arguments.contains("--lab-stall-source")
     private let ticket: String
     let mockPeripheralID = UUID()

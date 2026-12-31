@@ -128,9 +128,18 @@ final class NativeReceiver {
         }
     }
     var onStaleInstrumentSource: ((ReconnectingInstrument, UUID) -> Void)?
+    var onOutputProgress: ((UUID, ProjectionJournal.Event) -> Void)?
+    private func instrumentProgress() -> (ProjectionJournal.Event) -> Void {
+        let startup = instrumentStartupID
+        return { [weak self] event in
+            guard let startup else { return }
+            DispatchQueue.main.async { [weak self] in self?.onOutputProgress?(startup, event) }
+        }
+    }
     var onFirstInstrumentVideo: ((UUID) -> Void)?
     private var instrumentStartupID: UUID?
     private var lastInstrumentVideoAt: TimeInterval?
+    private var quietRecoveryAfter: TimeInterval = 0
     private var instrumentMonitor: InstrumentLinkMonitor?
     private var instrumentTimer: DispatchSourceTimer?
     private var instrumentKind: ReconnectingInstrument?
@@ -183,6 +192,7 @@ final class NativeReceiver {
     var onFirstBrowserVideo: (() -> Void)?
     private var receivedBrowserVideo = false
     var onAirPlayReady: ((UUID) -> Void)?
+    var onHTTPPort: ((UInt16?) -> Void)?
     var onVideoOutputState: ((String) -> Void)?
     enum Failure { case defunctListener, other }
     var onFailure: ((Failure) -> Void)?
@@ -249,11 +259,18 @@ final class NativeReceiver {
         #if DEBUG
         // The lab only masks the monitor input. The actual network and receiver
         // remain up, so a failed source restart stays visible to the Mac.
-        if let lab = InstrumentLab.current, lab.stallSource, droppedSourceRun == nil,
+        if let lab = InstrumentLab.current, lab.defunctListener, droppedSourceRun == nil,
            lastInstrumentVideoAt != nil, now - lab.startedAt >= 8 {
             droppedSourceRun = generation
-            simulatedWiFiUntil = now + 2
-            log("局域网仪表测试 · 暂停当前会话的视频输入，模拟 Wi-Fi 地址短暂消失")
+            DispatchQueue.main.async { lab.send("listenerDefunct") }
+            fail("模拟监听器失效 -65569", reason: .defunctListener)
+            return
+        }
+        if let lab = InstrumentLab.current, lab.stallSource || lab.stallOnly, droppedSourceRun == nil,
+           lastInstrumentVideoAt != nil, now - lab.startedAt >= 8 {
+            droppedSourceRun = generation
+            simulatedWiFiUntil = lab.stallOnly ? nil : now + 2
+            log(lab.stallOnly ? "局域网仪表测试 · 仅停视频，保持网络" : "局域网仪表测试 · 暂停当前会话的视频输入，模拟 Wi-Fi 地址短暂消失")
             DispatchQueue.main.async { lab.send("sourceStall") }
         }
         if droppedSourceRun == generation, let until = simulatedWiFiUntil, now < until { address = nil }
@@ -264,13 +281,14 @@ final class NativeReceiver {
         }
         if address == nil { navigationTransportReady = false }
         switch instrumentMonitor?.check(address: address, now: now, lastPicture: lastInstrumentVideoAt,
-                                        handshake: handshake) {
+                                        handshake: handshake, checkSilence: now >= quietRecoveryAfter) {
         case .requestPicture:
-            log("\(kind.name)仪表网络恢复，检查本机 CarPlay 新画面")
+            log("\(kind.name)仪表链路检查，请求本机 CarPlay 新画面")
             requestKeyFrameOnQueue(reason: "\(kind.name)回连")
         case .restart:
+            if instrumentMonitor?.quietProbe == true { quietRecoveryAfter = now + 120 }
             instrumentVideoStale = true
-            log("\(kind.name)仪表网络恢复后本机 CarPlay 仍无新帧")
+            log("\(kind.name)仪表请求后本机 CarPlay 仍无新帧")
             let notify = onStaleInstrumentSource
             DispatchQueue.main.async { notify?(kind, startup) }
         default: break
@@ -293,7 +311,7 @@ final class NativeReceiver {
         queue.async { [weak self] in self?.ninebot.navigationConfirmed() }
     }
 
-    func start(configuration: ReceiverConfiguration, identity: AccessoryIdentity, advertise: Bool = true,
+    func start(configuration: ReceiverConfiguration, identity: AccessoryIdentity?, advertise: Bool = true,
                preferredViewer: UUID? = nil, requestNinebotNavigation: (() -> Void)? = nil,
                instrument: ReconnectingInstrument? = nil, instrumentStartupID: UUID? = nil) {
         let listening = onListening
@@ -340,7 +358,113 @@ final class NativeReceiver {
         }
     }
 
-    private func startPrepared(configuration: ReceiverConfiguration, identity: AccessoryIdentity,
+    private var dashboard: ProjectionDashboard?
+
+    func updateDashboardSpeed(_ speed: DashboardSpeed?, denied: Bool) {
+        queue.async { [weak self] in self?.dashboard?.update(speed, denied: denied) }
+    }
+
+    private func noteInstrumentFrame(_ keyframe: Bool) {
+        if let startup = self.instrumentStartupID {
+            if self.lastInstrumentVideoAt != nil || keyframe {
+                if self.lastInstrumentVideoAt == nil || self.instrumentVideoStale {
+                    self.instrumentVideoStale = false
+                    DispatchQueue.main.async { [weak self] in self?.onFirstInstrumentVideo?(startup) }
+                }
+                self.lastInstrumentVideoAt = ProcessInfo.processInfo.systemUptime
+            }
+        }
+    }
+
+    private func forwardFrame(_ configuration: ReceiverConfiguration, _ data: Data,
+                              _ codec: VideoCodec, _ keyframe: Bool, allowKove: Bool) {
+        if configuration.zeehoAddress != nil {
+            if configuration.zeehoProfile == .zeeho62 { self.zeeho62.append(data, codec: codec, keyframe: keyframe) }
+            else { self.zeeho.append(data, codec: codec, keyframe: keyframe) }
+        }
+        if configuration.ninebotAddress != nil { self.ninebot.append(data, codec: codec, keyframe: keyframe) }
+        if let profile = configuration.motorcycleProfile {
+            if profile.transport == .kove800XEY { self.kove800XEY.append(data, codec: codec, keyframe: keyframe) }
+            else if profile.transport == .kove24 { self.kove24.append(data, codec: codec, keyframe: keyframe) }
+            else if profile.transport == .easyConn { self.motorcyclePXC.append(data, codec: codec, keyframe: keyframe) }
+            else if profile.transport != .kove450RRH264 || allowKove {
+                self.motorcycle.append(data, codec: codec, keyframe: keyframe)
+            }
+        }
+        if let cfmoto = configuration.cfmotoProfile {
+            let output = cfmoto == .sixInch ? self.cfmoto62 : self.cfmoto5
+            output.append(data, codec: codec, keyframe: keyframe)
+        }
+        if configuration.eylinkProfile != nil {
+            self.eylink.append(data, codec: codec, keyframe: keyframe)
+        }
+        if configuration.tailingAddress != nil { self.tailing.append(data, codec: codec) }
+        if configuration.declaredProtocolOutput?.engine == .declaredJPEGV1 {
+            self.declaredJPEG.append(data, codec: codec, keyframe: keyframe)
+        }
+        if configuration.tailingSevenAddress != nil { self.tailingSeven.append(data, codec: codec) }
+        if configuration.zxmotoAddress != nil { self.zxmoto.append(data, codec: codec, keyframe: keyframe) }
+        if configuration.carLifeEnabled { self.carLife.append(data, codec: codec) }
+        if configuration.carLinkVehiclePort != nil { self.carLinkVehicle.append(data, codec: codec) }
+        else if configuration.carLinkHeadUnitAddress != nil { self.carLinkDirect.append(data, codec: codec) }
+        if configuration.carLinkRelayAddress != nil { self.carLink.append(data, codec: codec) }
+    }
+
+    private func startDashboard(_ config: ReceiverConfiguration) throws {
+        let run = generation
+        let layout = config.dashboardLayout
+        guard !layout.panel.isEmpty else { throw ConfigurationError(CWL("可用区域太小，请减小边距或选择全屏模式。")) }
+        log("投屏模式 \(config.projectionStyle) · CarPlay \(layout.carPlay) · 仪表 \(layout.panel)")
+        let ready = onProjectionVideoReady
+        var first = true
+        dashboard = try ProjectionDashboard(width: config.width, height: config.height, layout: layout,
+            style: config.projectionStyle, request: { [weak self] in self?.requestKeyFrame(reason: "仪表解码") },
+            log: { [weak self] message in self?.queue.async { [weak self] in self?.log(message) } }) { [weak self] frame in
+            self?.queue.async { [weak self] in
+                guard let self, self.generation == run else { return }
+                if config.projectionStyle.standalone {
+                    self.noteInstrumentFrame(frame.isKeyframe)
+                    if first && frame.isKeyframe {
+                        first = false
+                        DispatchQueue.main.async { ready?() }
+                    }
+                }
+                #if DEBUG
+                if config.projectionStyle.standalone {
+                    InstrumentLab.current?.copySource(frame.data)
+                    if InstrumentLab.current?.shouldOmitSourceFrame(key: frame.isKeyframe) == true { return }
+                }
+                #endif
+                self.forwardFrame(config, frame.data, .h264, frame.isKeyframe, allowKove: true)
+                if config.videoOutputPort != nil {
+                    self.videoOutput.append(frame.data, codec: .h264)
+                    if frame.isKeyframe && !self.receivedBrowserVideo {
+                        self.receivedBrowserVideo = true
+                        DispatchQueue.main.async { [weak self] in self?.onFirstBrowserVideo?() }
+                    }
+                }
+                // The map is output-only. Keep the phone on the touchable primary view.
+                guard self.localVideoEnabled, !config.externalMapEnabled else { return }
+                if self.localInFlight >= self.maximumLocalInFlight {
+                    self.localSkipping = true
+                    self.dashboard?.keyframe()
+                    return
+                }
+                if self.localSkipping && !frame.isKeyframe { return }
+                self.localSkipping = false
+                self.localInFlight += 1
+                DispatchQueue.main.async { [weak self] in
+                    self?.onVideo?(frame.data, .h264)
+                    self?.queue.async { [weak self] in
+                        guard let self, self.generation == run else { return }
+                        self.localInFlight = max(0, self.localInFlight - 1)
+                    }
+                }
+            }
+        }
+    }
+
+    private func startPrepared(configuration: ReceiverConfiguration, identity: AccessoryIdentity?,
                                advertise: Bool, preferredViewer: UUID?, requestNinebotNavigation: (() -> Void)?,
                                listening: @escaping (UInt16) -> Void) {
         do {
@@ -349,11 +473,13 @@ final class NativeReceiver {
             self.videoOutput.onAirPlayReady = { [weak self] id in
                 DispatchQueue.main.async { [weak self] in self?.onAirPlayReady?(id) }
             }
+            self.videoOutput.onHTTPPort = self.onHTTPPort
             self.videoOutput.onState = { [weak self] in self?.onVideoOutputState?($0) }
             self.videoOutput.onKeyframeRequest = { [weak self] reason in
                 self?.queue.async { [weak self] in
                     guard let self else { return }
                     if let media = self.activeMedia, media.browserScreens?.showingMap == true {
+                        self.dashboard?.keyframe()
                         media.requestMapKeyFrame()
                     } else { self.requestKeyFrameOnQueue(reason: reason) }
                 }
@@ -411,7 +537,7 @@ final class NativeReceiver {
                              onGiveUp: { [weak self] in self?.expireInstrumentRecovery(.cfmoto, run: run) },
                              onReconnected: { [weak self] address in self?.watchVideoAfterReconnect(.cfmoto, address: address, run: run) },
                              onTouch: { [weak self] in self?.handleInstrumentTouch($0, run: run) },
-                             instrumentTouchEnabled: configuration.instrumentTouchEnabled)
+                             instrumentTouchEnabled: configuration.instrumentTouchEnabled, progress: self.instrumentProgress())
             }
             if let profile = configuration.motorcycleProfile {
                 let address = configuration.motorcycleAddress ?? ""
@@ -442,11 +568,11 @@ final class NativeReceiver {
                                     : "NS150LA 仪表持续连接失败超过 3 分钟，已停止 CarPlay")
                             }
                         }
-                    } else if profile == .cfmoto800MTX {
+                    } else if profile.usesCfmotoCRCP {
                         onGiveUp = { [weak self] in
                             self?.queue.async { [weak self] in
                                 guard let self, self.generation == generation else { return }
-                                self.fail("春风 800MT-X 仪表持续连接失败超过 3 分钟，已停止 CarPlay")
+                                self.fail("\(profile.title)仪表持续连接失败超过 3 分钟，已停止 CarPlay")
                             }
                         }
                     } else {
@@ -475,7 +601,7 @@ final class NativeReceiver {
                         profile: profile.pxcProfile, onState: state, onLog: log, requestKeyframe: keyframe,
                         onGiveUp: onGiveUp, onReconnected: onReconnected, onNegotiatedCanvas: onNegotiatedCanvas,
                         onTouch: { [weak self] in self?.handleInstrumentTouch($0, run: generation) },
-                        instrumentTouchEnabled: configuration.instrumentTouchEnabled)
+                        instrumentTouchEnabled: configuration.instrumentTouchEnabled, progress: self.instrumentProgress())
                 } else if profile.transport == .kove450RRH264 {
                     // Connect this push sender only when an authenticated video source exists.
                     let token = self.koveVideoSource.currentRevision
@@ -484,22 +610,25 @@ final class NativeReceiver {
                         self.onMotorcycleState?(CWL("等待 CarPlay 视频源连接…"))
                     }
                 } else {
-                    let target = profile.transport == .yadea
-                        ? address
-                        : (address.isEmpty ? (PxcConnection.gateway(for: configuration.address) ?? profile.defaultAddress) : address)
-                    let yadeaRun = self.generation
-                    self.motorcycle.start(localAddress: configuration.address, targetAddress: target,
-                        device: configuration.motorcycleBluetoothID, profile: profile,
-                        eryaVideoPort: configuration.eryaVideoPort, eryaControlPort: configuration.eryaControlPort,
-                        yadeaScale: configuration.yadeaScalePercent / 100,
-                        yadeaVertical: configuration.yadeaVerticalPercent / 100,
-                        yadeaFPSPreset: configuration.yadeaFPSPreset,
-                        yadeaQualityPreset: configuration.yadeaQualityPreset,
-                        yadeaAutoReconnect: configuration.yadeaAutoReconnect,
-                        onYadeaReconnected: profile.transport == .yadea ? { [weak self] address in
-                            self?.watchVideoAfterReconnect(.yadea, address: address, run: yadeaRun)
-                        } : nil,
-                        onState: state, onLog: log, requestKeyframe: keyframe)
+                    if profile.transport == .yadea {
+                        let yadeaRun = self.generation
+                        self.motorcycle.start(localAddress: configuration.address, targetAddress: address,
+                            device: configuration.motorcycleBluetoothID, profile: profile,
+                            eryaVideoPort: configuration.eryaVideoPort, eryaControlPort: configuration.eryaControlPort,
+                            yadeaScale: configuration.yadeaScalePercent / 100,
+                            yadeaVertical: configuration.yadeaVerticalPercent / 100,
+                            yadeaFPSPreset: configuration.yadeaFPSPreset,
+                            yadeaQualityPreset: configuration.yadeaQualityPreset,
+                            yadeaAutoReconnect: configuration.yadeaAutoReconnect,
+                            onYadeaReconnected: { [weak self] reconnectedAddress in
+                                self?.watchVideoAfterReconnect(.yadea, address: reconnectedAddress, run: yadeaRun)
+                            },
+                            onState: state, onLog: log, requestKeyframe: keyframe)
+                    } else {
+                        let target = address.isEmpty ? (PxcConnection.gateway(for: configuration.address) ?? profile.defaultAddress) : address
+                        self.startMotorcycle(configuration: configuration, target: target, profile: profile,
+                                             state: state, log: log, keyframe: keyframe)
+                    }
                 }
             }
             if let profile = configuration.eylinkProfile {
@@ -616,6 +745,12 @@ final class NativeReceiver {
                                        preferredViewer: preferredViewer, browserAudio: configuration.browserAudio, mapEnabled: configuration.externalMapEnabled,
                                        airPlayStreamID: configuration.airPlayStreamID, airPlayAddress: configuration.address)
             }
+            if configuration.projectionStyle != .carPlay {
+                do { try startDashboard(configuration) }
+                catch { fail(error.localizedDescription); return }
+                if configuration.projectionStyle.standalone { return }
+            }
+            guard let identity else { fail(CWL("需要导入 MFi 身份")); return }
             do { self.airPlayIdentity = advertise ? try AirPlayCredentials() : nil }
             catch { self.fail(CWL("AirPlay 身份创建失败：{1}", [String(describing: error.localizedDescription)])); return }
             if configuration.audioEnabled {
@@ -721,6 +856,71 @@ final class NativeReceiver {
             } else { fail(CWL("无法创建监听器：{1}", [String(describing: error.localizedDescription)])) }
         } catch { fail(CWL("无法创建监听器：{1}", [String(describing: error)])) }
     }
+    // Reopen the sender when only the instrument connection dies. The source
+    // can remain live and keep the same Wi-Fi address throughout the outage.
+    private func startMotorcycle(configuration: ReceiverConfiguration, target: String, profile: MotorcycleProfile,
+                                 state: @escaping (String) -> Void, log: @escaping (String) -> Void,
+                                 keyframe: @escaping () -> Void) {
+        let run = generation
+        let progress = instrumentProgress()
+        let supportsRetry = [.shouqu, .yunmo, .niu, .erya].contains(profile.transport)
+        final class Recovery {
+            var hasSent = false
+            var interruptedAt: TimeInterval?
+            var attempt = 0
+        }
+        let recovery = Recovery()
+        func retry(_ owner: NativeReceiver) {
+            let delays: [TimeInterval] = [1.5, 3, 5]
+            let delay = delays[recovery.attempt]
+            recovery.attempt = min(recovery.attempt + 1, delays.count - 1)
+            owner.queue.asyncAfter(deadline: .now() + delay) { [weak owner] in
+                guard let owner, owner.generation == run, let since = recovery.interruptedAt else { return }
+                guard ProcessInfo.processInfo.systemUptime - since < 180 else {
+                    owner.expireInstrumentRecovery(.other, run: run)
+                    return
+                }
+                guard let current = ReceiverConfiguration.wifiIPv4Address(),
+                      TailingDiscovery.isOnSameSubnet(localIP: current, peerIP: configuration.address) else {
+                    retry(owner)
+                    return
+                }
+                connect(owner, current)
+            }
+        }
+        func connect(_ owner: NativeReceiver, _ address: String) {
+            let resuming = recovery.interruptedAt != nil
+            owner.motorcycle.start(localAddress: address, targetAddress: target,
+                device: configuration.motorcycleBluetoothID, profile: profile,
+                eryaVideoPort: configuration.eryaVideoPort, eryaControlPort: configuration.eryaControlPort,
+                onState: state, onLog: log, requestKeyframe: keyframe, progress: { [weak owner] event in
+                    owner?.queue.async(execute: DispatchWorkItem { [weak owner] in
+                        guard let owner, owner.generation == run else { return }
+                        progress(event)
+                        if event == .sent {
+                            recovery.hasSent = true
+                            recovery.interruptedAt = nil
+                            recovery.attempt = 0
+                        } else if event == .negotiated && resuming {
+                            owner.requestKeyFrameOnQueue(reason: "仪表重新连接")
+                            owner.watchVideoAfterReconnect(.other, address: address, run: run)
+                        }
+                    })
+                }, resuming: resuming, interrupted: { [weak owner] in
+                    guard supportsRetry else { return }
+                    owner?.queue.async(execute: DispatchWorkItem { [weak owner] in
+                        guard let owner, owner.generation == run, recovery.hasSent else { return }
+                        if recovery.interruptedAt == nil {
+                            recovery.interruptedAt = ProcessInfo.processInfo.systemUptime
+                            log("\(profile.title)投屏连接中断，等待仪表重新连接")
+                        }
+                        retry(owner)
+                    })
+                })
+        }
+        connect(self, configuration.address)
+    }
+
     // All attempts and timers belong to the receiver queue. Stop or changing presets
     // invalidates the generation, including callbacks from an old TCP worker.
     private func startZeeho(configuration: ReceiverConfiguration, target: String, phone: TailingPhoneInfo) {
@@ -763,6 +963,7 @@ final class NativeReceiver {
                     self?.handleZeehoInput(event, generation: token)
                 } : nil,
                 requestKeyframe: { [weak self = owner] in self?.requestKeyFrame(reason: CWL("极核解码恢复")) },
+                progress: owner.instrumentProgress(),
                 onConnectionChanged: { [weak owner] connected in
                     owner?.queue.async(execute: DispatchWorkItem { [weak owner] in
                         guard let owner, owner.generation == run else { return }
@@ -822,7 +1023,10 @@ final class NativeReceiver {
         queue.async { [weak self] in
             guard let self, run == nil || self.generation == run, let size = self.displaySize else { return }
             guard source == "local" || self.activeMedia?.browserScreens == nil else { return }
-            let report = self.touchSlots.update(source: source, points: points)
+            let filtered = self.dashboard.map { dashboard in
+                points.filter { dashboard.layout.acceptsTouch(x: $0.x, y: $0.y, width: size.width, height: size.height) }
+            } ?? points
+            let report = self.touchSlots.update(source: source, points: filtered)
             guard !report.isEmpty else { return }
             let contacts = report.map { entry in
                 CarPlayInfo.TouchContact(slot: entry.slot,
@@ -899,6 +1103,8 @@ final class NativeReceiver {
         }
     }
     private func requestKeyFrameOnQueue(reason: String) {
+        dashboard?.keyframe()
+        if dashboard?.style.standalone == true { return }
         let now = DispatchTime.now().uptimeNanoseconds
         switch keyframeSchedule.request(reason: reason, nowNanoseconds: now) {
         case .coalesced:
@@ -967,6 +1173,8 @@ final class NativeReceiver {
         (try? AnnexB.units(in: accessUnit))?.contains { codec.isRandomAccess($0) } ?? false
     }
     private func stopOnQueue() {
+        dashboard?.stop()
+        dashboard = nil
         stopBackgroundVideoMonitor()
         zeehoConfirmHeld = false
         DispatchQueue.main.async { [weak self] in self?.discoveryService?.stop(); self?.discoveryService = nil }
@@ -1006,7 +1214,7 @@ final class NativeReceiver {
         diagnosticFrames = 0; diagnosticBytes = 0; diagnosticPreviousArrival = nil
         diagnosticGap = 0; diagnosticWork = 0; diagnosticMainDelay = 0; diagnosticMainWork = 0
         #endif
-        localSkipping = false; keyframeSchedule.reset()
+        localSkipping = false; localInFlight = 0; keyframeSchedule.reset()
         touchSlots.reset()
         for connection in connections.values { connection.cancel() }
         connections.removeAll()
@@ -1110,45 +1318,13 @@ final class NativeReceiver {
                     if media.projectedVideo.received(map: isMap, now: ProcessInfo.processInfo.systemUptime) {
                         self.log("后台外接视频源 \(isMap ? 111 : 110) 再次收到帧")
                     }
-                    if configuration.zeehoAddress != nil {
-                        if configuration.zeehoProfile == .zeeho62 { self.zeeho62.append(data, codec: codec, keyframe: keyframe) }
-                        else { self.zeeho.append(data, codec: codec, keyframe: keyframe) }
+                    self.noteInstrumentFrame(keyframe)
+                    let allowKove = configuration.motorcycleProfile?.transport != .kove450RRH264 || self.koveVideoSource.accepts(media.videoSourceID)
+                    if let dashboard = self.dashboard {
+                        if allowKove { dashboard.append(data, keyframe: keyframe, map: isMap) }
+                    } else {
+                        self.forwardFrame(configuration, data, codec, keyframe, allowKove: allowKove)
                     }
-                    if let startup = self.instrumentStartupID {
-                        if self.lastInstrumentVideoAt != nil || keyframe {
-                            if self.lastInstrumentVideoAt == nil || self.instrumentVideoStale {
-                                self.instrumentVideoStale = false
-                                DispatchQueue.main.async { [weak self] in self?.onFirstInstrumentVideo?(startup) }
-                            }
-                            self.lastInstrumentVideoAt = ProcessInfo.processInfo.systemUptime
-                        }
-                    }
-                    if configuration.ninebotAddress != nil { self.ninebot.append(data, codec: codec, keyframe: keyframe) }
-                    if let profile = configuration.motorcycleProfile {
-                        if profile.transport == .kove800XEY { self.kove800XEY.append(data, codec: codec, keyframe: keyframe) }
-                        else if profile.transport == .kove24 { self.kove24.append(data, codec: codec, keyframe: keyframe) }
-                        else if profile.transport == .easyConn { self.motorcyclePXC.append(data, codec: codec, keyframe: keyframe) }
-                        else if profile.transport != .kove450RRH264 || self.koveVideoSource.accepts(media.videoSourceID) {
-                            self.motorcycle.append(data, codec: codec, keyframe: keyframe)
-                        }
-                    }
-                    if let cfmoto = configuration.cfmotoProfile {
-                        let output = cfmoto == .sixInch ? self.cfmoto62 : self.cfmoto5
-                        output.append(data, codec: codec, keyframe: keyframe)
-                    }
-                    if configuration.eylinkProfile != nil {
-                        self.eylink.append(data, codec: codec, keyframe: keyframe)
-                    }
-                    if configuration.tailingAddress != nil { self.tailing.append(data, codec: codec) }
-                    if configuration.declaredProtocolOutput?.engine == .declaredJPEGV1 {
-                        self.declaredJPEG.append(data, codec: codec, keyframe: keyframe)
-                    }
-                    if configuration.tailingSevenAddress != nil { self.tailingSeven.append(data, codec: codec) }
-                    if configuration.zxmotoAddress != nil { self.zxmoto.append(data, codec: codec, keyframe: keyframe) }
-                    if configuration.carLifeEnabled { self.carLife.append(data, codec: codec) }
-                    if configuration.carLinkVehiclePort != nil { self.carLinkVehicle.append(data, codec: codec) }
-                    else if configuration.carLinkHeadUnitAddress != nil { self.carLinkDirect.append(data, codec: codec) }
-                    if configuration.carLinkRelayAddress != nil { self.carLink.append(data, codec: codec) }
                 }
                 if configuration.externalMapEnabled {
                     log("外接副屏已启用，等待 111，暂用主屏")
@@ -1163,7 +1339,7 @@ final class NativeReceiver {
                             if configuration.videoOutputPort != nil { self.videoOutput.switchBrowserScreen(codec: codec, map: map) }
                         }
                         project(data, codec, changed || Self.containsRandomAccess(data, codec: codec))
-                        guard configuration.videoOutputPort != nil else { return }
+                        guard self.dashboard == nil, configuration.videoOutputPort != nil else { return }
                         self.videoOutput.append(data, codec: codec)
                         if !self.receivedBrowserVideo {
                             self.receivedBrowserVideo = true
@@ -1245,15 +1421,15 @@ final class NativeReceiver {
                     }
                     if let router = media.browserScreens {
                         router.receive(data, codec: codec, map: false)
-                    } else {
+                    } else if self.dashboard == nil {
                         self.videoOutput.append(data, codec: codec)
                     }
-                    if media.browserScreens == nil, configuration.videoOutputPort != nil, keyframe, !self.receivedBrowserVideo {
+                    if self.dashboard == nil, media.browserScreens == nil, configuration.videoOutputPort != nil, keyframe, !self.receivedBrowserVideo {
                         self.receivedBrowserVideo = true
                         DispatchQueue.main.async { [weak self] in self?.onFirstBrowserVideo?() }
                     }
                     if media.browserScreens == nil { project(data, codec, keyframe) }
-                    guard self.localVideoEnabled else { return }
+                    guard self.localVideoEnabled, self.dashboard == nil || configuration.externalMapEnabled else { return }
                     if self.localSkipping {
                         guard keyframe, self.localInFlight < self.maximumLocalInFlight / 2 else { return }
                         self.localSkipping = false
@@ -1344,6 +1520,11 @@ final class NativeReceiver {
                     }
                 }
                 if type == "modesChanged", let params = command["params"] as? [String: Any] {
+                    for state in params["appStates"] as? [[String: Any]] ?? [] {
+                        guard let id = state["appStateID"] as? NSNumber, [1, 2].contains(id.intValue) else { continue }
+                        let value = (state[id.intValue == 1 ? "speechMode" : "state"] as? NSNumber)?.intValue
+                        if let value { log("CarPlay appStateID=\(id) value=\(value)") }
+                    }
                     for resource in params["resources"] as? [[String: Any]] ?? [] {
                         let fields = ["resourceID", "entity", "permanentEntity"].compactMap { key -> String? in
                             guard let value = resource[key] as? NSNumber else { return nil }

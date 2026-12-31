@@ -27,6 +27,7 @@ struct CfmotoProfile: Equatable {
     var packageOverride: String? = nil
     var usesAdvancedEasyConnProfile = false
     var overridesLegacyCaptureSize = false
+    var overridesPhoneSourceSize = false
 
     static let fiveInch = CfmotoProfile(width: 800, height: 386, fps: 25, bitrate: 2_500_000, label: "春风 5 寸")
     static let sixInch = CfmotoProfile(width: 1024, height: 515, fps: 30, bitrate: 4_500_000, label: "春风 6.2 寸")
@@ -64,13 +65,14 @@ final class CfmotoOutput {
                onReconnected: ((String) -> Void)? = nil, testPattern: Bool = false,
                onNegotiatedCanvas: ((PxcConnection.MediaSize) -> Void)? = nil,
                onTouch: (([InstrumentTouchPoint]) -> Void)? = nil,
-               instrumentTouchEnabled: Bool = false) {
+               instrumentTouchEnabled: Bool = false, progress: ((ProjectionJournal.Event) -> Void)? = nil) {
         stop()
         let next = Session(queue: queue, localAddress: localAddress, targetAddress: targetAddress,
                            phone: phone, profile: profile, testPattern: testPattern,
                            onState: onState, onLog: onLog, requestKeyframe: requestKeyframe, onGiveUp: onGiveUp,
                            onReconnected: onReconnected, onNegotiatedCanvas: onNegotiatedCanvas,
                            onTouch: onTouch, instrumentTouchEnabled: instrumentTouchEnabled)
+        next.progress = progress
         session = next
         next.start()
     }
@@ -147,6 +149,27 @@ final class CfmotoOutput {
         private var lastKeyframe = -Double.infinity
         private var pullWatchdog = PullStallWatchdog()
         private var codecCooldown = CodecCooldownRecovery()
+        var progress: ((ProjectionJournal.Event) -> Void)?
+        private var mapMonitor = BlankMapMonitor()
+        private let checksMap = UserDefaults.standard.bool(forKey: "nwtRecoverBlankMap")
+
+        private func inspectMap(_ image: CVPixelBuffer) {
+            guard checksMap, profile.pxcVariant == .nwt150Pro2025 else { return }
+            let action = mapMonitor.sample(at: ProcessInfo.processInfo.systemUptime) {
+                guard CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_32BGRA,
+                      CVPixelBufferLockBaseAddress(image, .readOnly) == kCVReturnSuccess else { return false }
+                defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
+                guard let data = CVPixelBufferGetBaseAddress(image) else { return false }
+                return BlankMapMonitor.looksBlank(width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image),
+                                                  stride: CVPixelBufferGetBytesPerRow(image),
+                                                  bgra: data.assumingMemoryBound(to: UInt8.self))
+            }
+            switch action {
+            case .none: break
+            case .refresh: requestKeyframe()
+            case .recover: progress?(.blankMap)
+            }
+        }
         private var status = ""
 
         init(queue: DispatchQueue, localAddress: String, targetAddress: String, phone: TailingPhoneInfo,
@@ -183,10 +206,10 @@ final class CfmotoOutput {
             }
             DispatchQueue.global(qos: .userInitiated).async { [self] in
                 let retryEasyConn = profile.discoversEasyConn && !profile.pxcVariant.respondsToEveryPull
-                    && profile.pxcVariant != .easyConnLegacy && profile.pxcVariant != .cfmoto800MTX && !isNWT150
+                    && profile.pxcVariant != .easyConnLegacy && !profile.pxcVariant.usesCfmotoCRCP && !isNWT150
                 // A video-source observer must not change legacy or model-specific retry rules.
                 let followsWiFi = profile.pxcVariant.usesWakeProbe || isNWT150 || retryEasyConn ||
-                    profile == .fiveInch || profile == .sixInch || profile.pxcVariant == .cfmoto800MTX
+                    profile == .fiveInch || profile == .sixInch || profile.pxcVariant.usesCfmotoCRCP
                 var retryAttempt = 0
                 var lastEndpoint: PxcConnection.NegotiatedEndpoint?
                 let retryDelays = isVoge250RR ? [3.0, 5.0, 10.0, 30.0] : [1.5, 3.0, 5.0]
@@ -236,11 +259,17 @@ final class CfmotoOutput {
                     // again and never skip discovery on an IP change or a first launch.
                     let fastRetry = disconnectedSince != nil && lastEndpoint?.localIP == attemptAddress
                         && retryAttempt % 4 != 0
+                    let sourcePhone = profile.overridesPhoneSourceSize
+                        ? TailingPhoneInfo(package: phone.package, versionCode: phone.versionCode, model: phone.model,
+                                           systemVersion: phone.systemVersion, width: profile.width, height: profile.height,
+                                           rotation: phone.rotation)
+                        : phone
+                    let aligned = profile.overridesPhoneSourceSize ? PxcConnection.MediaSize(width: 800, height: 352, fps: profile.fps) : nil
                     let conn = PxcConnection(localIP: attemptAddress, targetIP: targetAddress,
-                                             phone: phone, dashboard: profile.label,
+                                             phone: sourcePhone, dashboard: profile.label,
                                              identityProvider: identityProvider,
                                              discoversEasyConn: profile.discoversEasyConn,
-                                             variant: profile.pxcVariant,
+                                             variant: profile.pxcVariant, ns150gxOutputSize: aligned,
                                              acknowledgesChannelAuth: profile.acknowledgesChannelAuth,
                                              acknowledgesInstrumentLog: profile.acknowledgesInstrumentLog,
                                              packageOverride: profile.packageOverride,
@@ -255,7 +284,9 @@ final class CfmotoOutput {
                         if profile.discoversEasyConn && profile.pxcVariant == .standardHeartbeat {
                             lastEndpoint = conn.negotiatedEndpoint
                         }
+                        progress?(.negotiated)
                         let size = conn.mediaSize
+                        let outputSize = size
                         onNegotiatedCanvas?(size)
                         let recovered = disconnectedSince != nil
                         queue.sync {
@@ -264,8 +295,8 @@ final class CfmotoOutput {
                                 waitingForIDR = true
                                 pullWatchdog = PullStallWatchdog()
                             }
-                            encodeWidth = size.width
-                            encodeHeight = size.height
+                            encodeWidth = outputSize.width
+                            encodeHeight = outputSize.height
                             // 极核逻辑：用仪表报的 fps，码率按 2.5 Mbit/s @25 FPS 线性换算。
                             // 例：仪表报 25 → 2.5 Mbit/s，报 30 → 3.0 Mbit/s。
                             effectiveFps = profile.pxcVariant == .easyConnLegacy ? 30 : ((profile == .fiveInch || isVoge250RR) ? size.fps : profile.fps)
@@ -274,7 +305,7 @@ final class CfmotoOutput {
                             encoder = nil
                             lastKeyframe = -.infinity
                         }
-                        onLog("\(profile.label)协商尺寸 \(size.width)×\(size.height)@\(size.fps)，编码 \(effectiveFps) FPS / \(String(format: "%.1f", Double(effectiveBitrate) / 1_000_000)) Mbit/s")
+                        onLog("\(profile.label)协商尺寸 \(size.width)×\(size.height)@\(size.fps)，输出 \(outputSize.width)×\(outputSize.height)，编码 \(effectiveFps) FPS / \(String(format: "%.1f", Double(effectiveBitrate) / 1_000_000)) Mbit/s")
                         if onNegotiatedCanvas != nil {
                             report(CWL("控制已连接，等待仪表拉帧…"))
                         } else {
@@ -300,6 +331,7 @@ final class CfmotoOutput {
                             try conn.checkHealth()
                             if onNegotiatedCanvas != nil, !reportedFirstWrite, conn.hasWrittenLegacyVideo {
                                 reportedFirstWrite = true
+                                progress?(.sent)
                                 report(CWL("正在向仪表发帧 · {1}", ["\(encodeWidth)×\(encodeHeight) · H.264"]))
                             }
                             if respondsToEveryPull { try conn.waitForH264Request() }
@@ -369,14 +401,18 @@ final class CfmotoOutput {
                                     }
                                 }
                                 guard let recovered else { throw TailingError.timeout("等待 H.264 编码画面") }
+                                if first { progress?(.encoded) }
                                 try conn.sendH264(recovered.data, keyframe: recovered.isKeyframe)
                                 retryAttempt = 0; disconnectedSince = nil
+                                if first && profile.pxcVariant != .easyConnLegacy { progress?(.sent) }
                                 first = false
                                 if !reportedFirstWrite { reportVideoSubmitted() }
                                 continue
                             }
+                            if first { progress?(.encoded) }
                             try conn.sendH264(result.data, keyframe: result.isKeyframe)
                             retryAttempt = 0; disconnectedSince = nil
+                            if first && profile.pxcVariant != .easyConnLegacy { progress?(.sent) }
                             first = false
                             if !reportedFirstWrite { reportVideoSubmitted() }
                         }
@@ -387,7 +423,7 @@ final class CfmotoOutput {
                                 break
                             }
                             let now = ProcessInfo.processInfo.systemUptime
-                            if disconnectedSince == nil { disconnectedSince = now }
+                            if disconnectedSince == nil { disconnectedSince = now; progress?(.disconnected) }
                             clearConnection(conn)
                             conn.close()
                             if !isVoge250RR, let since = disconnectedSince, reconnectExpired(since: since, now: now) { break }
@@ -790,6 +826,7 @@ final class CfmotoOutput {
                         #if DEBUG
                         InstrumentLab.current?.decoded(image)
                         #endif
+                        inspectMap(image)
                         if profile.pxcVariant == .ufr150vvl {
                             if pendingUFRFrames.count == 6 {
                                 pendingUFRFrames.removeAll()

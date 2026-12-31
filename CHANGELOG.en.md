@@ -4,6 +4,26 @@
 
 For release packages, checksums, and full release assets, see [GitHub Releases](https://github.com/xmz28/CarWithin/releases).
 
+## iOS 1.4.1 (33)
+
+**If you use on-device CarPlay, hold off on upgrading to iOS 27.4. If you have already upgraded, use Compatibility mode with browsers and supported Wi-Fi dashboards while support is pending.**
+
+- Settings now has five groups. Add and select networks in Wi-Fi & Network. CarPlay Screen and Display & Layout have separate controls.
+- For Wi-Fi dashboards on iPhone, open Background & Automation → Vehicle automation to allow automatic locking after video starts or stop projection 5, 10, 30 or 60 seconds after power loss. Restoring power before the deadline cancels the stop.
+- The Stop CarPlay shortcut can run in the background and cancel a pending start.
+- Browser projection tries an alternate HTTP port when port 80 is busy. Use the full address shown in the app.
+- Logs exported from Feedback & Suggestions include the latest projection stage, audio interruptions and output changes. Individual historical logs omit the latest session summary.
+
+## iOS 1.4.0 (32)
+
+**If you use on-device CarPlay, hold off on upgrading to iOS 27.4.** On-device CarPlay support is pending. On iOS 27.4, browser and supported Wi-Fi dashboard outputs switch to Compatibility mode with the GPS speedometer by default.
+
+- Browser projection can start immediately when Wi-Fi already has an address at launch. The app still waits for the address to settle after network changes.
+- Open http://c.local/ in a browser. The alias is on by default and can be renamed. The old default port 9888 migrates to 80. Custom ports are retained.
+- Choose Compatibility mode for a GPS speedometer or animated test pattern. Experimental split view pairs the CarPlay home screen or secondary map with the speedometer.
+- Improved handling of calls and audio interruptions. Export logs or draft an email from Feedback. Logs include the app version, device model and OS version.
+- Adjusted the Shouqu 4.3-inch display area and added presets including the CFMOTO 800NK Standard 5-inch, SYM Husky 150 and SYM Cruisym 250.
+
 ## iOS 1.3.0 (31)
 
 - Improved recovery when a dashboard freezes after returning to the Home Screen or locking the phone. If Wi-Fi returns without new CarPlay frames, the app attempts to restore the video source.

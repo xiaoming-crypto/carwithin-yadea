@@ -10,7 +10,7 @@ import av
 from PIL import Image
 from lab import Lab
 from media import KCP, Monitor, RTP
-from protocols import aux, control
+from protocols import aux, control, niu
 
 
 def frame(color=120):
@@ -20,6 +20,34 @@ def frame(color=120):
 
 
 class SessionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_niu_framing_and_errors(self):
+        hello = bytes.fromhex('5aa50006050700346896')
+        start = bytes.fromhex('5aa5000a050900000000011cd396') + hello * 2
+        def packet(data, left):
+            return (bytes.fromhex('5aa5') + pack('>H', len(data) + 16)
+                    + bytes.fromhex('0305000000000000001001') + pack('>H', left)
+                    + data + bytes.fromhex('000096'))
+        payload = b'a' * 4096 + b'b'
+        valid = packet(payload[:-1], 1) + packet(payload[-1:], 0)
+        for data, error in [(valid, None), (valid[:-1] + bytes(1), 'NX tail'),
+                            (packet(payload[:-1], 0), 'NX sequence'), (packet(b'a', 1), 'NX sequence')]:
+            r = asyncio.StreamReader()
+            r.feed_data(start + data)
+            r.feed_eof()
+            writer = Mock()
+            async def flush(): pass
+            writer.drain = flush
+            lab = Mock()
+            if error:
+                with self.assertRaisesRegex(ValueError, error):
+                    await niu(lab, r, writer)
+                lab.monitor.unit.assert_not_called()
+            else:
+                with self.assertRaises(asyncio.IncompleteReadError):
+                    await niu(lab, r, writer)
+                lab.monitor.unit.assert_called_once_with(payload)
+            writer.write.assert_called_once_with(bytes.fromhex('5aa50003060796'))
+
     def test_wifi_return_is_passive_and_recorded_once(self):
         out = io.StringIO()
         lab = Lab('127.0.0.1', 38, out)

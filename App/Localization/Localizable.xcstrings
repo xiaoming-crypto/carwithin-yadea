@@ -1,6 +1,956 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "主屏与副屏": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "CarPlay Screen"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "主螢幕與副螢幕"}}, "ja": {"stringUnit": {"state": "translated", "value": "CarPlay 画面"}}, "it": {"stringUnit": {"state": "translated", "value": "Schermo CarPlay"}}}},
+    "画面与布局": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Display & Layout"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "畫面與佈局"}}, "ja": {"stringUnit": {"state": "translated", "value": "表示とレイアウト"}}, "it": {"stringUnit": {"state": "translated", "value": "Schermo e layout"}}}},
+    "连接与设备": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Connections & Devices"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "連線與裝置"}}, "ja": {"stringUnit": {"state": "translated", "value": "接続とデバイス"}}, "it": {"stringUnit": {"state": "translated", "value": "Connessioni e dispositivi"}}}},
+    "投屏与显示": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Projection & Display"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "投影與顯示"}}, "ja": {"stringUnit": {"state": "translated", "value": "投影と表示"}}, "it": {"stringUnit": {"state": "translated", "value": "Proiezione e schermo"}}}},
+    "后台与自动化": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Background & Automation"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "背景執行與自動化"}}, "ja": {"stringUnit": {"state": "translated", "value": "バックグラウンドと自動化"}}, "it": {"stringUnit": {"state": "translated", "value": "Background e automazione"}}}},
+    "车辆与配件": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Vehicle & Accessories"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "車輛與配件"}}, "ja": {"stringUnit": {"state": "translated", "value": "車両とアクセサリ"}}, "it": {"stringUnit": {"state": "translated", "value": "Veicolo e accessori"}}}},
+    "帮助与支持": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Help & Support"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "說明與支援"}}, "ja": {"stringUnit": {"state": "translated", "value": "ヘルプとサポート"}}, "it": {"stringUnit": {"state": "translated", "value": "Aiuto e supporto"}}}},
+    "外观与驾驶位": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Appearance & Driver Side"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "外觀與駕駛座"}}, "ja": {"stringUnit": {"state": "translated", "value": "外観と運転席"}}, "it": {"stringUnit": {"state": "translated", "value": "Aspetto e lato guida"}}}},
+    "断电 {1} 秒停止": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Stop after {1}s"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "斷電 {1} 秒停止"}}, "ja": {"stringUnit": {"state": "translated", "value": "電源切断後 {1} 秒で停止"}}, "it": {"stringUnit": {"state": "translated", "value": "Stop dopo {1} s"}}}},
+    "需开启后台运行": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Enable background mode"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "需開啟背景執行"}}, "ja": {"stringUnit": {"state": "translated", "value": "バックグラウンド実行が必要"}}, "it": {"stringUnit": {"state": "translated", "value": "Attiva il background"}}}},
+    "供电与锁屏": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Power & Lock"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "供電與鎖定"}}, "ja": {"stringUnit": {"state": "translated", "value": "電源とロック"}}, "it": {"stringUnit": {"state": "translated", "value": "Alimentazione e blocco"}}}},
+    "回到 CarWithin，打开「Wi-Fi 与网络」，选择刚连的网络或轻点「添加 Wi-Fi」。": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "In CarWithin, open Wi-Fi & Network and select the network you joined or tap Add Wi-Fi."}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "回到 CarWithin，開啟「Wi-Fi 與網路」，選擇剛連線的網路或點選「加入 Wi-Fi」。"}}, "ja": {"stringUnit": {"state": "translated", "value": "CarWithin の「Wi-Fi とネットワーク」で接続したネットワークを選ぶか、Wi-Fi を追加します。"}}, "it": {"stringUnit": {"state": "translated", "value": "In CarWithin, apri Wi-Fi e rete e scegli la rete connessa o tocca Aggiungi Wi-Fi."}}}},
+    "随车自动化": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Vehicle automation"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "隨車自動化"}}, "ja": {"stringUnit": {"state": "translated", "value": "車両連動"}}, "it": {"stringUnit": {"state": "translated", "value": "Automazione veicolo"}}}},
+    "延迟停止": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Stop delay"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "延遲停止"}}, "ja": {"stringUnit": {"state": "translated", "value": "停止までの時間"}}, "it": {"stringUnit": {"state": "translated", "value": "Ritardo di arresto"}}}},
+    "自动锁屏": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Auto-Lock"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "自動鎖定"}}, "ja": {"stringUnit": {"state": "translated", "value": "自動ロック"}}, "it": {"stringUnit": {"state": "translated", "value": "Blocco automatico"}}}},
+    "出画后允许自动锁屏": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Allow Auto-Lock after video starts"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "出現畫面後允許自動鎖定"}}, "ja": {"stringUnit": {"state": "translated", "value": "映像開始後に自動ロックを許可"}}, "it": {"stringUnit": {"state": "translated", "value": "Consenti blocco automatico dopo l’avvio del video"}}}},
+    "通电启动": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Start when charging"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "通電啟動"}}, "ja": {"stringUnit": {"state": "translated", "value": "充電時に開始"}}, "it": {"stringUnit": {"state": "translated", "value": "Avvia durante la ricarica"}}}},
+    "仅用于仪表投屏。先检测到充电，再持续断电指定时间才会停止。恢复供电会取消倒计时。": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "For instrument displays only. After charging is detected, projection stops if power stays off for the selected delay. Reconnecting power cancels the countdown."}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "僅適用於儀表投影。偵測到充電後，持續斷電指定時間才會停止。恢復供電會取消倒數。"}}, "ja": {"stringUnit": {"state": "translated", "value": "メーター投影専用です。充電検出後、給電が設定時間途切れると停止します。再給電でカウントダウンを解除します。"}}, "it": {"stringUnit": {"state": "translated", "value": "Solo per il quadro strumenti. Dopo aver rilevato la ricarica, la proiezione si arresta se manca corrente per il tempo scelto. Il ripristino annulla il conto alla rovescia."}}}},
+    "仅用于仪表投屏。打开“锁屏与后台继续运行”。收到首帧约 30 秒后，若后台保持正常，允许系统按自动锁屏设置息屏。使用本机 CarPlay 时请同时开启“锁定时允许 CarPlay”。": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "For instrument displays only. Enable background operation. About 30 seconds after the first frame, if background playback is active, the system Auto-Lock setting applies. For local CarPlay, enable Allow CarPlay While Locked."}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "僅適用於儀表投影。請開啟鎖定與背景執行。收到首幀約 30 秒後，若背景播放正常，系統可按設定自動鎖定。使用本機 CarPlay 時也請允許鎖定時使用 CarPlay。"}}, "ja": {"stringUnit": {"state": "translated", "value": "メーター投影専用です。バックグラウンド動作を有効にしてください。最初の映像から約30秒後、バックグラウンド再生中はシステムの自動ロック設定に従います。本機の CarPlay ではロック中の使用も許可してください。"}}, "it": {"stringUnit": {"state": "translated", "value": "Solo per il quadro strumenti. Attiva il funzionamento in background. Dopo circa 30 secondi dal primo fotogramma, se la riproduzione in background è attiva, si applica il blocco automatico di sistema. Per CarPlay locale consenti anche l’uso con iPhone bloccato."}}}},
+    "打开“快捷指令”→“自动化”，新建“充电器已连接”自动化，选择 CarWithin 的“启动本机 CarPlay”。请先选好仪表。": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Choose your instrument first. In Shortcuts → Automation, create a Charger Is Connected automation and choose Start Local CarPlay in CarWithin."}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "請先選好儀表。在「捷徑」→「自動化」新增「連接充電器」自動化，選擇 CarWithin 的「啟動本機 CarPlay」。"}}, "ja": {"stringUnit": {"state": "translated", "value": "メーターを選択してから「ショートカット」→「オートメーション」で充電器の接続時に CarWithin の本機 CarPlay を開始するよう設定します。"}}, "it": {"stringUnit": {"state": "translated", "value": "Scegli prima il quadro. In Comandi Rapidi → Automazione, crea un’automazione al collegamento del caricabatterie e seleziona Avvia CarPlay locale di CarWithin."}}}},
+    "HTTP 端口 80 已被占用，本次尝试端口 {1}。": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "HTTP port 80 is in use. Trying port {1} for this session."}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "HTTP 連接埠 80 已被佔用，本次嘗試連接埠 {1}。"}}, "ja": {"stringUnit": {"state": "translated", "value": "HTTP ポート 80 は使用中です。今回は {1} を試します。"}}, "it": {"stringUnit": {"state": "translated", "value": "Porta HTTP 80 in uso. Provo la porta {1} per questa sessione."}}}},
+    "正在准备投屏…": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Preparing projection…"}}, "it": {"stringUnit": {"state": "translated", "value": "Preparazione della proiezione…"}}, "ja": {"stringUnit": {"state": "translated", "value": "投影を準備中…"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在準備投影…"}}}},
+    "复制短地址": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy short URL"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "複製短網址"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copia indirizzo breve"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "短縮アドレスをコピー"
+          }
+        }
+      }
+    },
+    "iOS 27.4 暂不支持本机 CarPlay，请等待后续适配。已切换到兼容模式，可使用 GPS 数字仪表或动态测试画面。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On-device CarPlay is unavailable on iOS 27.4. While you wait for an update, compatibility mode is selected. You can use the GPS speedometer or motion test."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS 27.4 暫不支援本機 CarPlay，請等待後續適配。已切換至相容模式，可使用 GPS 數位儀表或動態測試畫面。"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CarPlay sul dispositivo non è disponibile su iOS 27.4. In attesa di un aggiornamento, è stata selezionata la modalità compatibilità con tachimetro GPS e test dinamico."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS 27.4 では本機の CarPlay は現在利用できません。対応までお待ちください。互換モードに切り替えました。GPS 速度計または動画テストを使用できます。"
+          }
+        }
+      }
+    },
+    "投屏模式": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Projection mode"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "投影模式"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "投影モード"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modalità di proiezione"
+          }
+        }
+      }
+    },
+    "混合模式": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hybrid"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "混合模式"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ハイブリッド"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ibrida"
+          }
+        }
+      }
+    },
+    "兼容模式": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compatibility"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相容模式"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "互換モード"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compatibilità"
+          }
+        }
+      }
+    },
+    "启动兼容模式": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start compatibility mode"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "啟動相容模式"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "互換モードを開始"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avvia modalità compatibilità"
+          }
+        }
+      }
+    },
+    "独立画面": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dashboard"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "獨立畫面"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "単独画面"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schermata autonoma"
+          }
+        }
+      }
+    },
+    "动态测试画面": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Motion test"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "動態測試畫面"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "動画テスト"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Test dinamico"
+          }
+        }
+      }
+    },
+    "GPS 数字仪表": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GPS speedometer"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GPS 數位儀表"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GPS 速度計"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tachimetro GPS"
+          }
+        }
+      }
+    },
+    "主屏": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Main screen"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主螢幕"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メイン画面"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schermo principale"
+          }
+        }
+      }
+    },
+    "CarPlay 画面": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CarPlay source"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CarPlay 畫面"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CarPlay 画面"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sorgente CarPlay"
+          }
+        }
+      }
+    },
+    "画面与仪表比例": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CarPlay / dashboard"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "畫面與儀表比例"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面と計器の比率"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CarPlay / cruscotto"
+          }
+        }
+      }
+    },
+    "停止投屏": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop projection"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止投影"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "投影を停止"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interrompi proiezione"
+          }
+        }
+      }
+    },
+    "可用区域太小，请减小边距或选择全屏模式。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not enough space. Reduce the margins or use full screen."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可用區域太小，請減少邊距或選擇全螢幕。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "余白を減らすか全画面にしてください。"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Riduci i margini o usa lo schermo intero."
+          }
+        }
+      }
+    },
+    "兼容模式独立运行，无需启动 CarPlay。动态测试画面可检查边距和流畅度，无需定位。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compatibility mode works without CarPlay. Check margins and motion without location access using the motion test."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相容模式可獨立執行，無需啟動 CarPlay。動態測試可檢查邊距和流暢度，無需定位。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CarPlay なしで使えます。動画テストでは位置情報を使わずに余白や動きを確認できます。"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La modalità compatibilità funziona senza CarPlay. Il test dinamico verifica margini e fluidità senza usare la posizione."
+          }
+        }
+      }
+    },
+    "横屏仪表在右侧，竖屏在下方。小屏会自动缩小仪表，保留 CarPlay 操作空间。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The dashboard appears on the right in landscape and below in portrait. It shrinks on small screens to keep CarPlay usable."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "橫向儀表在右側，直向在下方。小螢幕會自動縮小儀表，保留 CarPlay 操作空間。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メーターは横画面では右、縦画面では下に表示します。小さい画面ではメーターを縮小します。"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il cruscotto appare a destra in orizzontale e sotto in verticale. Si riduce sugli schermi piccoli per lasciare spazio a CarPlay."
+          }
+        }
+      }
+    },
+    "GPS 速度仅供参考，无有效读数时显示 --。开启后台继续运行后，锁屏投屏时也会使用定位。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GPS speed is an estimate. Invalid readings show --. Background projection uses location even when locked."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GPS 速度僅供參考，無有效讀數時顯示 --。開啟背景執行後，鎖定投影時也會使用定位。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GPS 速度は目安です。取得できない場合は -- と表示します。バックグラウンド投影ではロック中も位置情報を使用します。"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La velocità GPS è indicativa. Se non disponibile appare --. La proiezione in background usa la posizione anche a schermo bloccato."
+          }
+        }
+      }
+    },
+    "一键导出日志": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export logs"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一鍵匯出日誌"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esporta registri"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ログを書き出す"
+          }
+        }
+      }
+    },
+    "发送日志给作者": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Email logs to the developer"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "傳送日誌給作者"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invia registri allo sviluppatore"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開発者にログを送信"
+          }
+        }
+      }
+    },
+    "填写反馈问卷": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Take the survey"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "填寫意見問卷"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compila il questionario"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アンケートに回答"
+          }
+        }
+      }
+    },
+    "问卷星": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wenjuanxing"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "問卷星"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wenjuanxing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "問巻星"
+          }
+        }
+      }
+    },
+    "复现问题后即可导出，无需开启调试模式。日志含应用版本、设备型号、系统版本和连接记录。分享前请检查隐私信息。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export after reproducing the issue. Debug mode is optional. Logs include the app version, device model, OS version and connection history. Check for private information before sharing."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重現問題後即可匯出，無需開啟除錯模式。日誌含 App 版本、裝置型號、系統版本和連線記錄。分享前請檢查隱私資訊。"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esporta dopo aver riprodotto il problema. La modalità debug è facoltativa. I registri includono versione dell’app, modello, versione del sistema e connessioni. Controlla i dati personali prima di condividere."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "問題を再現したら、デバッグモードを有効にしなくても書き出せます。ログにはアプリのバージョン、機種、OS バージョン、接続履歴が含まれます。共有前に個人情報をご確認ください。"
+          }
+        }
+      }
+    },
+    "这里只显示最近 200 条。导出时包含已保存的日志和设备信息。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only the latest 200 entries are shown. Exports include saved logs and device information."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅顯示最近 200 筆。匯出時包含已儲存的日誌和裝置資訊。"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vedi le ultime 200 voci. L’esportazione include i registri salvati e le informazioni sul dispositivo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最新の 200 件を表示します。書き出しには保存されたログと端末情報が含まれます。"
+          }
+        }
+      }
+    },
+    "日志管理": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage logs"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "日誌管理"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gestione registri"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ログ管理"
+          }
+        }
+      }
+    },
+    "简短日志": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Basic logs"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "簡短日誌"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Registri di base"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "簡易ログ"
+          }
+        }
+      }
+    },
+    "平时会保留简短日志。需要长时间排查时，先开启调试模式再复现问题。最多保留 4 个日期的日志，每天最多 4 MB。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Basic logs are kept by default. For longer tests, turn on debug mode before reproducing the issue. Up to four daily logs are kept, each up to 4 MB."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "平時會保留簡短日誌。需長時間排查時，先開啟除錯模式再重現問題。最多保留 4 個日期的日誌，每天最多 4 MB。"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I registri di base sono sempre attivi. Per test lunghi attiva il debug prima di riprodurre il problema. Vengono conservati fino a 4 registri giornalieri da 4 MB ciascuno."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通常は簡易ログを保存します。長時間の調査にはデバッグモードを有効にしてから問題を再現してください。最大 4 日分、1 日あたり 4 MB まで保存します。"
+          }
+        }
+      }
+    },
+    "系统邮件不可用": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mail unavailable"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系統郵件無法使用"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mail non disponibile"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メールを利用できません"
+          }
+        }
+      }
+    },
+    "可复制作者邮箱，再从分享菜单选择其他邮件应用，手动粘贴收件人。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy the developer’s address, select another email app in the share sheet and paste the address into the To field."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可複製作者信箱，再從分享選單選擇其他郵件 App，貼上收件人地址。"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copia l’indirizzo dello sviluppatore, scegli un’altra app di posta dal menu di condivisione e incollalo nel campo del destinatario."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開発者のアドレスをコピーし、共有メニューから別のメールアプリを選んで宛先に貼り付けてください。"
+          }
+        }
+      }
+    },
+    "复制邮箱并分享日志": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy address and share logs"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "複製信箱並分享日誌"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copia indirizzo e condividi registri"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "宛先をコピーしてログを共有"
+          }
+        }
+      }
+    },
+    "请补充车型、问题发生时间、操作步骤和异常现象。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Please describe your vehicle model, when the issue occurred, what you did and what went wrong."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請補充車型、問題發生時間、操作步驟和異常現象。"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indica il modello del veicolo, quando è successo, i passaggi seguiti e il problema riscontrato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "車種、発生時刻、操作手順、症状をご記入ください。"
+          }
+        }
+      }
+    },
+    "邮件发送失败": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t send email"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "郵件傳送失敗"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invio non riuscito"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メール送信に失敗しました"
+          }
+        }
+      }
+    },
+    "请改用一键导出日志。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try Export logs instead."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請改用一鍵匯出日誌。"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prova a esportare i registri."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ログの書き出しをお試しください。"
+          }
+        }
+      }
+    },
     "收到九号仪表应答": {
       "extractionState": "manual",
       "localizations": {
@@ -6533,7 +7483,7 @@
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "App in background senza Picture in Picture né mantenimento attivo. iOS sospenderà l'app; CarPlay fermato"
+            "value": "App in background senza Picture in Picture né mantenimento in background. iOS sospenderà l'app; CarPlay fermato"
           }
         },
         "zh-Hant": {
@@ -9532,7 +10482,7 @@
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "iOS non ha avviato automaticamente Picture in Picture. Controlla l'impostazione di sistema per il PiP automatico"
+            "value": "iOS non ha avviato automaticamente Picture in Picture. Controlla l'impostazione di sistema per l'avvio automatico di Picture in Picture"
           }
         },
         "zh-Hant": {
@@ -25956,7 +26906,7 @@
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Se avvii la proiezione dall'app Ninebot, lasciala in background. Va ancora verificato su ogni modello se l'abbinamento CarWithin possa sostituirla del tutto. Attiva il funzionamento a schermo bloccato e in background prima di cambiare app."
+            "value": "Se avvii la proiezione dall'app Ninebot, lasciala in background. Va ancora verificato su ogni modello se l'abbinamento CarWithin possa sostituirla del tutto. Attiva «Resta attiva a schermo bloccato o in background» prima di cambiare app."
           }
         },
         "zh-Hant": {
@@ -48906,6 +49856,760 @@
           "stringUnit": {
             "state": "translated",
             "value": "バッテリーとBMS"
+          }
+        }
+      }
+    },
+    "通话中暂不启动本机 CarPlay，请在通话结束后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A call is in progress. Try starting on-device CarPlay again after the call ends."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通話中暫不啟動本機 CarPlay，請在通話結束後重試。"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chiamata in corso. Riprova ad avviare CarPlay sul dispositivo al termine della chiamata."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通話中は本機の CarPlay を起動できません。通話終了後にもう一度お試しください。"
+          }
+        }
+      }
+    },
+    "iOS 27.4 暂不支持本机 CarPlay，请等待后续适配。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On-device CarPlay is currently unavailable on iOS 27.4. Please wait for a compatibility update."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS 27.4 暫不支援本機 CarPlay，請等待後續適配。"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CarPlay sul dispositivo non è disponibile su iOS 27.4. Attendi un aggiornamento di compatibilità."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS 27.4 では本機の CarPlay を起動できません。対応アップデートをお待ちください。"
+          }
+        }
+      }
+    },
+    "还需要使用本机 CarPlay？目前暂不支持 iOS 27.4，建议先不要升级到该版本。轻点关闭提醒。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If you use on-device CarPlay, hold off on updating to iOS 27.4. It is currently unsupported. Tap to dismiss."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "還需要使用本機 CarPlay？目前暫不支援 iOS 27.4，建議先不要升級至該版本。點一下關閉提醒。"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se usi CarPlay sul dispositivo, evita per ora di aggiornare a iOS 27.4. Questa versione non è supportata. Tocca per chiudere."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機で CarPlay をお使いの場合、未対応の iOS 27.4 への更新はお待ちください。タップで閉じます。"
+          }
+        }
+      }
+    },
+    "当前系统暂不支持本机 CarPlay": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On-device CarPlay unavailable on this OS"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前系統暫不支援本機 CarPlay"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CarPlay sul dispositivo non disponibile su questo sistema"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この OS では本機の CarPlay を利用できません"
+          }
+        }
+      }
+    },
+    "随车供电": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vehicle power"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隨車供電"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alimentazione del veicolo"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "車両電源"
+          }
+        }
+      }
+    },
+    "断电后停止仪表投屏": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop dashboard projection when unplugged"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "斷電後停止儀表投影"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interrompi la proiezione quando scolleghi il caricatore"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "充電器を外すとメーターへの投影を停止"
+          }
+        }
+      }
+    },
+    "仅用于仪表投屏。通电启动请在快捷指令中建立“充电器已连接”自动化，选择“启动本机 CarPlay”。投屏期间检测到充电后，持续断电 5 秒才停止。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For dashboards only. In Shortcuts, create a Charger Is Connected automation to start on-device CarPlay. Once charging is detected during projection, disconnecting for 5 seconds stops it."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅適用於儀表投影。在捷徑中加入「連接充電器」自動化並選擇「啟動本機 CarPlay」。投影期間偵測到充電後，持續斷電 5 秒才停止。"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solo per il cruscotto. In Comandi Rapidi crea un’automazione per avviare CarPlay sul dispositivo quando colleghi il caricatore. Dopo aver rilevato la ricarica, la proiezione si arresta dopo 5 secondi senza alimentazione."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メーター投影専用です。ショートカットで充電器の接続時に本機の CarPlay を起動するオートメーションを作成してください。投影中に充電を検出した後、電源が 5 秒間切れると停止します。"
+          }
+        }
+      }
+    },
+    "NWT150 Pro 地图画面": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "NWT150 Pro map display"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "NWT150 Pro 地圖畫面"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mappa su NWT150 Pro"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "NWT150 Pro の地図表示"
+          }
+        }
+      }
+    },
+    "尝试恢复地图灰屏": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try to recover a blank map"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "嘗試恢復地圖灰畫面"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prova a ripristinare la mappa vuota"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "地図の灰色画面の復旧を試す"
+          }
+        }
+      }
+    },
+    "仅限 2025 款标准档，下次启动生效。连续检测到大面积纯灰或黑色时，先请求新帧，仍未恢复再重启投屏。每次手动启动最多重试一次，可能误判。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2025 standard profile only, starting next session. A persistent gray or black area triggers a frame refresh, then one restart per manual start if needed. False alarms are possible."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅限 2025 款標準設定，下次啟動生效。持續出現大面積純灰或黑色時，先要求新影格，仍未恢復再重新投影。每次手動啟動最多重試一次，可能誤判。"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solo profilo standard 2025, dalla prossima sessione. Se un’ampia area resta grigia o nera, si richiede un nuovo fotogramma, poi al massimo un riavvio per avvio manuale. Sono possibili falsi positivi."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2025 年標準設定のみ、次回から有効です。灰色や黒一色の領域が続くと新しいフレームを要求し、改善しない場合に手動起動ごとに一度だけ投影を再起動します。誤検出の可能性があります。"
+          }
+        }
+      }
+    },
+    "地图区域持续灰屏或黑屏，尝试恢复画面": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Map remains gray or black. Trying to restore the image."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "地圖區域持續灰色或黑色，嘗試恢復畫面"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mappa grigia o nera, tentativo di ripristino"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "地図が灰色または黒のままです。復旧を試みます"
+          }
+        }
+      }
+    },
+    "本次投屏进度": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current projection"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本次投影進度"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proiezione in corso"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在の投影状況"
+          }
+        }
+      }
+    },
+    "上次投屏中断记录": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last interrupted session"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次投影中斷記錄"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ultima sessione interrotta"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前回中断したセッション"
+          }
+        }
+      }
+    },
+    "未记录正常结束，可能是手动退出或系统终止。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No normal stop was recorded. The app may have been closed manually or by the system."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未記錄正常結束，可能是手動退出或系統終止。"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nessun arresto regolare registrato. L’app potrebbe essere stata chiusa manualmente o dal sistema."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正常な終了記録がありません。手動操作またはシステムにより終了した可能性があります。"
+          }
+        }
+      }
+    },
+    "系统拒绝本机传输连接，请核对系统版本和安装方式。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The OS rejected local transport. Check your OS version and installation method."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系統拒絕本機傳輸連線，請核對系統版本和安裝方式。"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connessione locale rifiutata. Controlla la versione di sistema e come hai installato l’app."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ローカル接続が拒否されました。OS バージョンとインストール方法を確認してください。"
+          }
+        }
+      }
+    },
+    "系统未能发布本机 CarPlay 端点，请查看诊断日志。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The system could not publish the local CarPlay endpoint. Check the diagnostic logs."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系統無法發佈本機 CarPlay 端點，請查看診斷記錄。"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il sistema non ha pubblicato l’endpoint CarPlay locale. Consulta i registri diagnostici."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機の CarPlay エンドポイントを公開できません。診断ログを確認してください。"
+          }
+        }
+      }
+    },
+    "启动期间丢失 Wi-Fi 地址，请核对 App 的 Wi-Fi 预设与当前网络是否一致。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wi-Fi address lost at startup. Check that the Wi-Fi preset matches the connected network."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "啟動時遺失 Wi-Fi 位址，請核對 App 的 Wi-Fi 預設與目前網路是否一致。"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indirizzo Wi-Fi perso all’avvio. Verifica che il profilo Wi-Fi corrisponda alla rete connessa."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "起動時に Wi-Fi アドレスが失われました。Wi-Fi 設定が接続先と一致するか確認してください。"
+          }
+        }
+      }
+    },
+    "钱江 赛 550ES": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "QJMotor 550ES"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "錢江 賽 550ES"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "QJMotor 550ES"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "QJMotor 550ES"
+          }
+        }
+      }
+    },
+    "三阳": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SYM"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "三陽"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SYM"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SYM"
+          }
+        }
+      }
+    },
+    "力刻": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Likemoto"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "力刻"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Likemoto"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Likemoto"
+          }
+        }
+      }
+    },
+    "小牛": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "NIU"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "小牛"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "NIU"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "NIU"
+          }
+        }
+      }
+    },
+    "光阳": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "KYMCO"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "光陽"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "KYMCO"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "KYMCO"
+          }
+        }
+      }
+    },
+    "名称（.local）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name (.local)"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名稱（.local）"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nome (.local)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名前（.local）"
+          }
+        }
+      }
+    },
+    "局域网短地址（实验）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local shortcut (experimental)"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "區域網路短網址（實驗）"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indirizzo locale breve (sperimentale)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "短縮アドレス（実験）"
+          }
+        }
+      }
+    },
+    "短地址不可用，请使用 IP 地址。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shortcut unavailable. Use the IP address."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "短網址不可用，請使用 IP 位址。"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usa l’indirizzo IP."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "IP アドレスを使用してください。"
+          }
+        }
+      }
+    },
+    "默认 http://c.local/，HTTP 端口为 80 时可省略端口。名称限 1–63 位英文字母、数字或中间的连字符。车机需支持 mDNS 并允许访问局域网。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use http://c.local/ on port 80. Enter 1–63 letters (A–Z), digits or internal hyphens. Requires mDNS and LAN access."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "預設 http://c.local/（80 埠）。限 1–63 位英數字或中間連字號。需支援 mDNS 和區域網路。"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usa http://c.local/ sulla porta 80. Inserisci 1–63 lettere ASCII, cifre o trattini interni. Richiede mDNS e accesso LAN."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ポート 80 では http://c.local/。半角英数字と途中のハイフンで 1〜63 文字。mDNS と LAN アクセスが必要です。"
           }
         }
       }

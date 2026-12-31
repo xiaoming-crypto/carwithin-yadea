@@ -6,8 +6,9 @@ iPhone 继续运行真实的 CarPlay 接收端和车型输出。Mac 模拟仪表
 
 - 在已配对的 Mac 上安装 Xcode 和 Python 3.9–3.13，确保能通过 `xcrun devicectl list devices` 找到手机。第一次运行用 venv 安装二进制包 PyAV 和 Pillow，并用 clang 构建工程已有的 ikcp。
 - iPhone 安装此分支本地签名的 Debug 包，用 `--bundle-id` 指定自己签名使用的 Bundle ID，需能正常发起投屏。诊断启动参数仅在 Debug 生效，普通启动沿用日常地址。每轮测试会重启 App、临时开启后台保活、关闭仪表自动启动，跳过保存诊断地址。结束后正常重启 App。
+- 先在 CarWithin 内选择与当前网络匹配的 Wi-Fi 预设。若发起本机 CarPlay 后手机 Wi-Fi 地址消失，先核对预设，再单独验证后台恢复。
 - 在可信局域网使用，允许本地网络访问，关闭客户端隔离。选择 iPhone 能回连的 Mac 私网 IPv4，网线和 Wi-Fi 同时接入时可能只有一个地址可用。测试会通过局域网传输投屏画面。接收端不保存图片和视频，状态报告使用每轮独立的随机标识。只在本机浏览器预览。
-- Mac 按预设使用 UDP 24931、5012/5013，TCP 10930、11111/11113 或 8200，另需允许仪表协议中从 Mac 到 iPhone 的反向连接。不要同时开两轮。
+- Mac 按预设使用 UDP 24931、5012/5013，TCP 10930、11111/11113、11119 或 8200，另需允许仪表协议中从 Mac 到 iPhone 的反向连接。不要同时开两轮。
 
 ## 示例
 
@@ -22,11 +23,24 @@ LAB=Tools/InstrumentLab/run.sh
 "$LAB" --host "$HOST" --device "$DEVICE" --presets 10 18 --repeat 20 --seconds 12
 "$LAB" --host "$HOST" --device "$DEVICE" --presets 6 --seconds 60 --new-kcp --cut 15 --gap 12 --motion
 "$LAB" --host "$HOST" --device "$DEVICE" --presets 31 --seconds 900 --issue-sizes --observe-lock --motion
+# 独立测试画面、模拟车速、主屏混合，以及副屏地图混合
+"$LAB" --host "$HOST" --device "$DEVICE" --presets 38 --issue-sizes --seconds 20 --background 8 --dashboard pattern
+"$LAB" --host "$HOST" --device "$DEVICE" --presets 38 --issue-sizes --seconds 12 --dashboard speed
+"$LAB" --host "$HOST" --device "$DEVICE" --presets 38 --issue-sizes --seconds 22 --background 9 --dashboard hybrid --motion
+"$LAB" --host "$HOST" --device "$DEVICE" --presets 38 --issue-sizes --seconds 21 --background 8 --dashboard hybrid --ratio3 --map
 xcrun devicectl device process launch --device "$DEVICE" --terminate-existing com.hanlinzhou.SameDeviceCarPlayPoC
 ```
 
-- `--all` 遍历当前内置的 69 个可见 Wi-Fi 仪表档位。内置编号取自 ReceiverViewController.HeadUnitOutput。27 已隐藏。23、24、42 依赖 ThinkerRide 蓝牙，诊断启动时仅对指定的 Mac 模拟蓝牙就绪，用临时 UUID 代替外设，不扫描、不配对。报告中标为 thinkerLab。Mac 回连手机 15456 端口，只测视频，不测蓝牙唤醒或实体仪表控制。其他导入的自定义协议不在列表中。
-- `--issue-sizes` 按 [春风 250SR 使用的 5 寸档](https://github.com/xmz28/CarWithin/issues/398)、[升仕 368G](https://github.com/xmz28/CarWithin/issues/96)、[本田 NS125LA](https://github.com/xmz28/CarWithin/issues/336)、[春风 500SR](https://github.com/xmz28/CarWithin/issues/328) 的尺寸发起协商。其他命令、时序和固件行为仍为模拟。默认尺寸来自 App 对应档位。
+仪表实验仅在 Debug 测试启动参数下使用一次 45 km/h 模拟读数，5 秒后应变成 `--`，不申请真实定位。普通启动使用系统定位。默认比例为 2∶1，`--ratio3` 选择 3∶1，`--map` 请求副屏。主屏回退也能产生视频，确认副屏请检查外接预览和手机日志中的切屏事件。独立模式的源计数来自合成帧，混合模式的源计数来自合成前的 CarPlay 帧。两种模式都要检查接收端解码计数和内容变化。
+
+无手机时，在 Mac 运行 `bash Tools/test_dashboard.sh` 检查横竖屏分区、合成和关键帧解码。
+
+- `--all` 遍历当前内置的 82 个可见 Wi-Fi 仪表档位。内置编号取自 ReceiverViewController.HeadUnitOutput。27 已隐藏。23、24、42 依赖 ThinkerRide 蓝牙，诊断启动时仅对指定的 Mac 模拟蓝牙就绪，用临时 UUID 代替外设，不扫描、不配对。报告中标为 thinkerLab。Mac 回连手机 15456 端口，只测视频，不测蓝牙唤醒或实体仪表控制。其他导入的自定义协议不在列表中。
+- `--issue-sizes` 按 [NS150GX 25 款 800×350](https://github.com/xmz28/CarWithin/pull/403)、[春风 250SR 使用的 5 寸档](https://github.com/xmz28/CarWithin/issues/398)、[升仕 368G](https://github.com/xmz28/CarWithin/issues/96)、[本田 NS125LA](https://github.com/xmz28/CarWithin/issues/336)、[春风 500SR](https://github.com/xmz28/CarWithin/issues/328) 和凯威 T502X（416×864）的尺寸发起协商。其他命令、时序和固件行为仍为模拟。默认尺寸来自 App 对应档位。
+- `--audio-interruption` 单独模拟后台静音播放器暂停。例如 `--presets 38 53 34 --seconds 23 --background 5 --trace-source --page-check --motion --issue-sizes --audio-interruption`。Debug 版在第 8 秒模拟中断开始并暂停静音播放，第 15 秒模拟中断结束。检查 audioPause 和 audioReturn 之间的手机上报、解码帧和变化数，确认恢复后继续切页。没有触发系统音频中断、Siri、真实通话或蓝牙切换。实测时去掉此选项和自动切页。
+- `--defunct-listener` 用于单独验证监听器失效后的恢复。例如 `--presets 11 38 --defunct-listener --seconds 27 --background 5 --page-check --trace-source --motion --issue-sizes`。有视频输入且启动满 8 秒后，Debug 版向接收器注入一次与 -65569 相同的失败通知。核对 listenerDefunct 发生在后台，随后有 sourceRestored、新解码帧和画面变化。此实验不能复现系统挂起进程本身。
+- 74、76 模拟只报告尺寸、不回 A0/06 的三阳仪表。核对每条连接一次 sym_no_confirm，随后收到 JPEG 并回复帧号。84 的两个控制连接分别记录 rc_switch，核对配置、开流和后续保活阶段都能收到指令。
+- `--stall-only` 单独模拟视频源停止。建议 `--presets 38 --seconds 50 --background 6 --issue-sizes --motion --trace-source --page-check --stall-only`。手机出过画面后第 8 秒起停止交付此会话的视频，保留真实网络和模拟仪表，不注入断线。比较 sourceStall、sourceRestored、接收端重新解码和内容变化的时刻。冻结期间仪表仍可能持续收到旧帧。
 - `--omit-first-idr` 在手机收到首个关键帧时跳过该帧的仪表转发，保留真实视频源。只在新诊断版有效，核对 CSV 中 omitted_idr 为 1。它不能模拟全部丢包方式。
 - `--motion` 每两秒交替移动 CarPlay 旋钮焦点，不点击选择。有的页面不会响应。判断冻结前先确认前台能看到变化，必要时用有连续动画的页面复测。
 - `--page-check` 每 30 秒的第 10、14 秒发送 CarPlay 主屏按键，检查切换页面时仪表内容能否跟随变化。建议每轮至少 17 秒。它会改变 CarPlay 当前页面，不会让 iPhone 退出 App。自动返回 iPhone 主屏仅在本地临时实验包验证，常规 Debug 可手动上划或用下方命令切后台。

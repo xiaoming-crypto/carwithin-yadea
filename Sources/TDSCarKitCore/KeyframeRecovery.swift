@@ -263,11 +263,13 @@ struct InstrumentLinkMonitor {
     private var lostAt: TimeInterval?
     private var probeAt: TimeInterval?
     private var expired = false
+    private(set) var quietProbe = false
+    private var lastQuietCheck = -Double.infinity
 
     init(address: String) { self.address = address }
 
     mutating func check(address current: String?, now: TimeInterval, lastPicture: TimeInterval?,
-                        handshake: Bool = false) -> Action {
+                        handshake: Bool = false, checkSilence: Bool = false) -> Action {
         guard !expired else { return .none }
         guard let current else {
             if lostAt == nil { lostAt = now }
@@ -289,12 +291,16 @@ struct InstrumentLinkMonitor {
                 self.probeAt = nil
             } else if !returned {
                 // Duplicate socket notifications must not postpone the deadline.
-                guard now - probeAt >= 3 else { return .none }
+                guard now - probeAt >= (quietProbe ? 6 : 3) else { return .none }
                 self.probeAt = nil
                 return .restart
             }
         }
-        if handshake || returned {
+        // Test missing source packets, never pixel equality. A paused picture can be legitimate.
+        let quiet = checkSilence && now - lastPicture >= 12 && now - lastQuietCheck >= 120
+        if handshake || returned || quiet {
+            quietProbe = quiet && !handshake && !returned
+            if quietProbe { lastQuietCheck = now }
             probeAt = now
             return .requestPicture
         }

@@ -12,15 +12,15 @@ import tempfile
 import uuid
 
 from media import Monitor, clock
-from protocols import Ninebot, erya, pxc, reverse, yunmo
+from protocols import Ninebot, niu, erya, pxc, reverse, yunmo
 
 ROOT = Path(__file__).resolve().parents[2]
-WIRES = {'pxc', 'pxc107', 'zeeho', 'tailing', 'sq', 'sqpush', 'ey', 'erya264',
+WIRES = {'niu', 'pxc', 'pxc107', 'zeeho', 'tailing', 'sq', 'sqpush', 'ey', 'erya264',
          'eryajpeg', 'isle', 'yunmo', 'reverse', 'thinkerLab', 'jpeg', 'rtp', 'kcp'}
 # Reported capture sizes, distinct from the iPhone source canvas.
 # CarWithin issues #398, #96, #387 / #336 and #328.
-ISSUE_SIZES = {10: (800, 400), 18: (1280, 534), 31: (800, 480), 38: (1024, 515)}
-PRESETS = sorted(set(range(3, 73)) - {27})
+ISSUE_SIZES = {32: (800, 350), 10: (800, 400), 18: (1280, 534), 31: (800, 480), 38: (1024, 515), 85: (416, 864)}
+PRESETS = sorted(set(range(3, 86)) - {27})
 
 
 class UDP(aio.DatagramProtocol):
@@ -134,7 +134,7 @@ class Lab:
                 self.check = (clock()+1.7, self.source.reference, self.monitor.reference)
             self.last_report, self.state = clock(), d
             self.log("phone", report=d)
-            if d['event'] in ('sourceStall', 'sourceRestored'):
+            if d['event'] in ('sourceStall', 'sourceRestored', 'listenerDefunct', 'audioPause', 'audioReturn'):
                 self.log(d['event'], phase=d['phase'], source=d['source'], frames=self.monitor.frames, changes=self.monitor.changes)
             if d['event'] in ('end', 'noIdentity'):
                 self.done.set()
@@ -174,7 +174,7 @@ class Lab:
                 while await r.read(4096):
                     pass
             else:
-                await {10930: pxc, 8200: yunmo, 11111: erya}[port](self, r, w)
+                await {11119: niu, 10930: pxc, 8200: yunmo, 11111: erya}[port](self, r, w)
         except (OSError, ValueError, aio.IncompleteReadError, aio.TimeoutError) as e:
             self.log('tcp_closed', port=port, reason=type(e).__name__, detail=str(e)[:120])
         finally:
@@ -240,7 +240,7 @@ class Lab:
             self.tasks.add(aio.create_task(reverse(self)))
         else:
             ports = [11111, 11113] if self.wire in ('ey', 'eryajpeg', 'erya264', 'isle') else (
-                [8200] if self.wire == 'yunmo' else [10930])
+                [11119] if self.wire == 'niu' else [8200] if self.wire == 'yunmo' else [10930])
             for port in ports:
                 self.servers.append(await aio.start_server(self.incoming, self.host, port))
 
@@ -341,7 +341,7 @@ async def observe_lock(lab, device):
 
 async def trial(lab, args):
     lab.log("plan", label=args.label, trace=args.trace_source, page_check=args.page_check, seconds=args.seconds, motion=args.motion, background=args.background,
-            issue_sizes=args.issue_sizes, stall_source=args.stall_source, walk=args.walk, cut=args.cut, gap=args.gap, new_kcp=args.new_kcp, omit_first_idr=args.omit_first_idr)
+            issue_sizes=args.issue_sizes, stall_source=args.stall_source or args.stall_only, stall_only=args.stall_only, defunct_listener=args.defunct_listener, audio_interruption=args.audio_interruption, walk=args.walk, cut=args.cut, gap=args.gap, new_kcp=args.new_kcp, omit_first_idr=args.omit_first_idr)
     lab.issue_sizes = args.issue_sizes
     if args.trace_source:
         lab.tracing = True
@@ -351,7 +351,12 @@ async def trial(lab, args):
         'xcrun', 'devicectl', 'device', 'process', 'launch', '--device', args.device,
         '--terminate-existing', args.bundle_id, '--instrument-lab',
         lab.host, str(lab.preset), str(args.seconds), lab.ticket,
-        *(['--lab-stall-source'] if args.stall_source else []),
+        *(['--lab-' + args.dashboard] if args.dashboard else []),
+        *(['--lab-map'] if args.map else []),
+        *(['--lab-ratio3'] if args.ratio3 else []),
+        *(['--lab-audio-interruption'] if args.audio_interruption else []),
+        *(['--lab-defunct-listener'] if args.defunct_listener else []),
+        *(['--lab-stall-only'] if args.stall_only else ['--lab-stall-source'] if args.stall_source else []),
         *(['--lab-page-check'] if args.page_check else []),
         *(['--lab-trace-source'] if args.trace_source else []),
         *(['--lab-omit-first-idr'] if args.omit_first_idr else []), *(['--lab-motion'] if args.motion else []))
@@ -449,12 +454,24 @@ if __name__ == '__main__':
     p.add_argument('--background', type=int, help='open Settings after N seconds to background CarWithin')
     p.add_argument('--issue-sizes', action='store_true', help='use dimensions reported in issues')
     p.add_argument('--page-check', action='store_true', help='CarPlay home at t=10 and 14 every 30 seconds to check layout changes')
+    p.add_argument('--audio-interruption', action='store_true', help='Debug: simulate silent player pause at 8s and release at 15s')
+    p.add_argument('--defunct-listener', action='store_true', help='Debug: inject one DNS listener failure (-65569)')
+    p.add_argument('--stall-only', action='store_true', help='Debug: freeze only video with Wi-Fi and sockets intact')
     p.add_argument('--stall-source', action='store_true', help='Debug: freeze one source session and mask Wi-Fi for the receiver monitor only')
     p.add_argument('--trace-source', action='store_true', help='also stream the raw CarPlay source to this Mac for independent in-memory decoding')
     p.add_argument('--omit-first-idr', action='store_true', help='omit first input keyframe in the Debug sender')
+    p.add_argument('--dashboard', choices=['pattern', 'speed', 'hybrid'], help='test dashboard output with a synthetic speed sample')
+    p.add_argument('--map', action='store_true', help='request the map display')
+    p.add_argument('--ratio3', action='store_true', help='use a 3:1 hybrid layout')
     p.add_argument('--motion', action='store_true', help='alternate CarPlay knob focus every two seconds')
     p.add_argument('--new-kcp', action='store_true')
     args = p.parse_args()
+    if args.audio_interruption and (args.defunct_listener or args.stall_only or args.stall_source or args.walk or args.cut is not None or args.seconds < 20):
+        p.error('--audio-interruption 需要独立运行至少 20 秒')
+    if args.defunct_listener and (args.stall_only or args.stall_source or args.walk or args.cut is not None or args.seconds < 20):
+        p.error('--defunct-listener 需要独立运行至少 20 秒')
+    if args.stall_only and (args.stall_source or args.walk or args.cut is not None or args.seconds < 35):
+        p.error('--stall-only 需要独立运行至少 35 秒，不能同时注入断线')
     if not any(ipaddress.IPv4Address(args.host) in ipaddress.ip_network(net)
                for net in ['192.168.0.0/16', '10.0.0.0/8', '172.16.0.0/12']):
         p.error('需要 Mac 的局域网 IPv4 地址')

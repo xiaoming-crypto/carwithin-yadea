@@ -25,6 +25,7 @@ final class SameDeviceProbe {
     private var restartedAfterHandoff = false
     var onLog: ((String) -> Void)?
     var onFinished: ((String) -> Void)?
+    var onProgress: ((ProjectionJournal.Event) -> Void)?
     var onStage: ((String) -> Void)?
 
     func start(configuration: ReceiverConfiguration, identity: AccessoryIdentity, expectsLocalControl: Bool = true,
@@ -37,6 +38,7 @@ final class SameDeviceProbe {
         do {
             // Use transport type 2 for a Wi-Fi accessory connection.
             try transport.start(withIdentifier: configuration.deviceID, transportType: 2)
+            onProgress?(.endpoint)
             stage(CWL("已创建本机配件端点（传输类型 2），正在建立 iAP2"))
             try transport.send(IAP2Packet.presence)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
@@ -79,7 +81,17 @@ final class SameDeviceProbe {
                     }
                 }
             }
-        } catch { finish(CWL("本机传输失败：{1}", [String(describing: error.localizedDescription)])) }
+        } catch {
+            onProgress?(.transportFailed)
+            let cause = error as NSError
+            if cause.domain == "TDSCarKit.DirectTransport", cause.code == 2 || cause.code == 3 {
+                onLog?(cause.localizedDescription)
+                finish(cause.code == 2 ? CWL("系统拒绝本机传输连接，请核对系统版本和安装方式。")
+                       : CWL("系统未能发布本机 CarPlay 端点，请查看诊断日志。"))
+            } else {
+                finish(CWL("本机传输失败：{1}", [error.localizedDescription]))
+            }
+        }
     }
     func stop() {
         active = false; generation = UUID(); transport.stop(); transport.onData = nil; parser = IAP2Parser()
@@ -95,6 +107,7 @@ final class SameDeviceProbe {
     func didVerifyControl() {
         guard active, !controlVerified else { return }
         controlVerified = true
+        onProgress?(.control)
         stage(CWL("CarPlay 控制连接已验证，等待视频"))
     }
     func didReceiveVideo() {
@@ -107,6 +120,7 @@ final class SameDeviceProbe {
             : nil
         try send(AccessoryMessages.startSession(address: configuration.address, port: configuration.port,
             deviceID: configuration.deviceID, wifi: wifi))
+        if !controlVerified { onProgress?(.requested) }
     }
     private func retryAfterNetworkHandoff(_ configuration: ReceiverConfiguration, includeWiFi: Bool) {
         let run = generation

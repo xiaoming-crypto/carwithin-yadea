@@ -29,6 +29,7 @@ final class ZeehoOutput {
                phone: TailingPhoneInfo, onState: @escaping (String) -> Void,
                onLog: @escaping (String) -> Void, onInput: ((ZeehoInputEvent) -> Void)? = nil,
                requestKeyframe: @escaping () -> Void,
+               progress: ((ProjectionJournal.Event) -> Void)? = nil,
                onConnectionChanged: @escaping (Bool) -> Void = { _ in }) {
         stop()
         // 自动档按像素数放大码率（2048×968 是旧款 1024×480 的 4 倍，再留余量给文字边缘），
@@ -45,6 +46,7 @@ final class ZeehoOutput {
                            profileLevel: level, encodeProfileName: encodeProfile.title, phone: phone,
                            onState: onState, onLog: onLog, onInput: onInput,
                            requestKeyframe: requestKeyframe)
+        next.progress = progress
         session = next
         let overlay = bmsImage, configuration = bmsConfiguration
         queue.async {
@@ -158,12 +160,15 @@ final class ZeehoOutput {
             }
         }
 
+        var progress: ((ProjectionJournal.Event) -> Void)?
+
         func start(onConnectionChanged: @escaping (Bool) -> Void) {
             report(CWL("正在连接极核仪表…"))
             DispatchQueue.global(qos: .userInitiated).async { [self] in
                 do {
                     let size = try connection.start()
                     guard active else { return }
+                    progress?(.negotiated)
                     onConnectionChanged(true)
                     report("仪表已连接 · \(size)，等待 CarPlay 画面…")
                     if isRelaying, sourceSize != size {
@@ -205,11 +210,13 @@ final class ZeehoOutput {
                                         }
                                     }
                                     guard let recovered else { throw TailingError.timeout(CWL("等待 H.264 编码画面")) }
+                                    if first { progress?(.encoded) }
                                     try connection.sendH264(recovered.data)
                                     first = false
                                     reportFrameSent(size: size)
                                     return
                                 }
+                                if first { progress?(.encoded) }
                                 try connection.sendH264(result.data)
                                 first = false
                                 reportFrameSent(size: size)
@@ -222,6 +229,7 @@ final class ZeehoOutput {
                         onLog(CWL("极核输出失败：{1}", [String(describing: error.localizedDescription)]))
                         report(CWL("极核连接失败：{1}", [String(describing: error.localizedDescription)]))
                         if (error as? TailingError)?.isTransportInterruption == true {
+                            progress?(.disconnected)
                             onConnectionChanged(false)
                         }
                     }
@@ -454,6 +462,7 @@ final class ZeehoOutput {
             let now = ProcessInfo.processInfo.systemUptime
             if !sentPicture {
                 sentPicture = true
+                progress?(.sent)
                 if isRelaying {
                     onLog("极核首帧已发送 · \(size) · H.264 直传 · 源目标 \(frameRate.rawValue) FPS · 码率由 CarPlay 决定")
                 } else {

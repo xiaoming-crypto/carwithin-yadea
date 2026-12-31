@@ -83,6 +83,13 @@ struct ReceiverConfiguration {
     var widthPhysicalMM = CarPlayInfo.defaultWidthPhysicalMM
     /// Where CarPlay draws inside the width×height frame; the rest stays black.
     var viewArea = DisplayViewArea.full
+    var projectionStyle = ProjectionStyle.carPlay
+    var dashboardDivisor = 3
+    var dashboardLayout: DashboardLayout {
+        let r = viewArea.rect(width: width, height: height)
+        return DashboardLayout(area: CGRect(x: r.x, y: r.y, width: r.width, height: r.height),
+                               style: projectionStyle, divisor: dashboardDivisor)
+    }
     var browserPerformance: BrowserPerformance = .auto
     var showTouches = false
     /// 仪表触屏回传触控到 CarPlay（PXC 媒体通道 cmdType 32）。

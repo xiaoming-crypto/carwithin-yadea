@@ -38,10 +38,12 @@ async def exchange(pair, cmd, obj=None):
     raise ValueError('control reply')
 
 
-async def listen_control(pair):
+async def listen_control(pair, lab, channel):
     r, w = pair
     while True:
         cmd, _, seq = await read_control(r)
+        if lab.preset == 84 and cmd == 0x201d0:
+            lab.log('rc_switch', channel=channel)
         if cmd == 0x70000000:
             w.write(control(cmd+1, seq=seq))
         elif cmd & 0xffff0000 == 0x20000 and not cmd & 1:
@@ -142,8 +144,8 @@ async def pxc(lab, r, w):
     else:
         await aux(media, 112)
     lab.monitor.negotiated()
-    extra = [listen_control(push)] if push else []
-    extra += [listen_control(ctrl), pull(lab, video, wire in ('zeeho', 'pxc107'), wire == 'sqpush')]
+    extra = [listen_control(push, lab, 'push')] if push else []
+    extra += [listen_control(ctrl, lab, 'ctrl'), pull(lab, video, wire in ('zeeho', 'pxc107'), wire == 'sqpush')]
     if not legacy:
         extra.append(heartbeat(ctrl, media))
     await together(extra)
@@ -184,7 +186,10 @@ async def yunmo(lab, r, w):
             if head[4] == 0xb0:
                 w.write(yun_packet(0x32, pack('>IHH', 0, lab.width, lab.height)))
             elif head[4] == 0xa0 and body[0] == 6:
-                w.write(yun_packet(0xa0, b'\6'))
+                if lab.preset not in (74, 76):
+                    w.write(yun_packet(0xa0, b'\6'))
+                else:
+                    lab.log('sym_no_confirm')
                 lab.monitor.negotiated()
 
 
@@ -276,3 +281,29 @@ class Ninebot:
         if self.kcp:
             self.kcp.close()
             self.kcp = None
+
+async def niu(lab, r, w):
+    require(await r.readexactly(14) == bytes.fromhex('5aa5000a050900000000011cd396'), 'NX probe')
+    hello = bytes.fromhex('5aa50006050700346896')
+    require(await r.readexactly(10) == hello, 'NX hello')
+    w.write(bytes.fromhex('5aa50003060796'))
+    await w.drain()
+    require(await r.readexactly(10) == hello, 'NX confirmation')
+    lab.monitor.negotiated()
+    frame = bytearray()
+    while True:
+        head = await r.readexactly(17)
+        n = int.from_bytes(head[2:4], 'big') - 16
+        size = int.from_bytes(head[12:15], 'big')
+        left = int.from_bytes(head[15:17], 'big')
+        require(head[:2] == b'\x5a\xa5' and head[4:6] == b'\x03\x05', 'NX header')
+        require(0 < n <= 4096 and len(frame) + n <= size, 'NX length')
+        if not frame:
+            total = size
+        require(total == size and n == min(size - len(frame), 4096) and (size - len(frame) - 1)//4096 == left, 'NX sequence')
+        frame.extend(await r.readexactly(n))
+        require(await r.readexactly(3) == b'\0\0\x96', 'NX tail')
+        if not left:
+            require(len(frame) == size, 'NX frame')
+            lab.monitor.unit(bytes(frame))
+            frame.clear()
